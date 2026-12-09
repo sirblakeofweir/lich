@@ -1,0 +1,697 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lich Spells Projection</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600&family=Inter:wght@400;600&display=swap">
+<style>
+/* VOICE: backstage cue board, quiet and out of the projection's way
+   IDEA: a stage manager's cue panel clipped under a projector feed
+   PICTURE: spells on black (black = no light on the set); a grey set model when planning
+   COLOUR and TYPE: pure black field, necrotic green-teal accents; Cinzel for the name, Inter for controls
+   LAYOUT: full-screen canvas, slim cue rail along the bottom, mapping bar along the top */
+:root{color-scheme:dark;--bg:#000;--ink:#e6f2ee;--dim:#93aaa3;--panel:rgba(6,14,14,.9);--line:#1f3a38;--acc:#5fe3b8;--acc2:#8ad0ff}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 Inter,system-ui,sans-serif;overflow:hidden}
+body.clean{cursor:none}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head><body>
+<style>
+#stage{position:fixed;inset:0}
+#stage canvas{display:block;width:100%;height:100%}
+#stage.mirror{transform:scaleX(-1)}
+#load{position:fixed;inset:0;display:grid;place-items:center;font:600 28px/1.2 Cinzel,Georgia,serif;color:var(--dim);text-align:center;padding:0 24px;pointer-events:none}
+#toast{position:fixed;left:50%;top:16px;transform:translateX(-50%);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 14px;font-size:14px;pointer-events:none}
+</style>
+<div id="stage"></div>
+<div id="load">The Lich stirs…</div>
+<div id="toast" hidden></div>
+
+<style>
+#map{position:fixed;inset:0;pointer-events:none}
+#handles{position:absolute;inset:0}
+.hdl{position:absolute;transform:translate(-50%,-20px);display:grid;justify-items:center;gap:4px;touch-action:none;cursor:grab;user-select:none;pointer-events:auto}
+.hdl b{display:grid;place-items:center;width:40px;height:40px;border-radius:50%;border:3px solid var(--c,#5fe3b8);background:rgba(0,0,0,.55);color:#fff;font:600 16px/1 Inter,system-ui,sans-serif}
+.hdl.k b{--c:#b58cff;font-family:Cinzel,Georgia,serif}
+.nm{font-size:13px;color:var(--ink);background:rgba(0,0,0,.65);padding:2px 6px;border-radius:4px;white-space:nowrap}
+#mapbar{position:absolute;top:0;left:0;right:0;display:grid;gap:5px;background:var(--panel);border-bottom:1px solid var(--line);pointer-events:auto;
+  padding-block:6px;padding-left:max(10px,env(safe-area-inset-left,0px));padding-right:max(10px,env(safe-area-inset-right,0px))}
+#mapbar p{margin:0;color:var(--dim);font-size:13px}
+</style>
+<div id="map" hidden>
+  <div id="handles"></div>
+  <div id="mapbar">
+    <p>Match the grey model to the real set with the projector sliders. Drag L onto the Lich's mark and each number onto where that hero stands (floors and platform tops).</p>
+    <div class="row" id="calib"></div>
+    <div class="row">
+      <button id="mapset" class="on">Set model: on <kbd>G</kbd></button>
+      <button id="mapreset">Reset marks</button>
+      <button id="camreset">Reset projector view</button>
+      <button id="mapdone" class="on">Done <kbd>C</kbd></button>
+    </div>
+  </div>
+</div>
+
+<style>
+#ui{position:fixed;left:0;right:0;bottom:0;background:var(--panel);border-top:1px solid var(--line);
+  padding-block:6px calc(6px + env(safe-area-inset-bottom,0px));padding-left:max(10px,env(safe-area-inset-left,0px));padding-right:max(10px,env(safe-area-inset-right,0px));
+  display:grid;gap:6px;max-height:45vh;overflow-y:auto}
+#more{display:grid;gap:6px}
+.row{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+.sep{width:1px;align-self:stretch;background:var(--line)}
+.grp{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.lab{color:var(--dim);font-size:13px}
+.note{color:var(--dim);font-size:13px;margin:0}
+button{font:600 13px/1 Inter,system-ui,sans-serif;color:var(--ink);background:#0e1f1f;border:1px solid var(--line);border-radius:7px;
+  min-height:34px;padding:0 9px;display:inline-flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap}
+button:hover{border-color:#36605c;background:#132a2a}
+button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+button.on{background:#123d33;border-color:var(--acc);color:#eafff8}
+button.frost{background:#0f2a44;border-color:#3f7fc0}
+button.hold{background:#3a1424;border-color:#b04a74}
+button.fire{background:#3d1c08;border-color:#c8641c}
+button.shield{background:#2e2a0c;border-color:#b8a43a}
+kbd{font:600 11px/1 Inter,system-ui,sans-serif;color:var(--acc);border:1px solid #2a5a50;border-radius:4px;padding:2px 4px;min-width:18px;text-align:center}
+.st{font-size:11px;color:var(--dim)}
+.sl{display:flex;align-items:center;gap:8px;color:var(--dim);font-size:13px}
+.sl input[type=range]{width:110px;accent-color:var(--acc2)}
+.sl output{min-width:42px;color:var(--ink);font-variant-numeric:tabular-nums}
+.names input{width:92px;font:14px Inter,system-ui,sans-serif;background:#0b1818;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:6px 8px;min-height:34px}
+</style>
+<div id="ui">
+  <div class="row">
+    <span class="grp"><span class="lab">Target</span><span class="grp" id="targets"></span></span>
+    <span class="sep"></span>
+    <span class="grp" id="cues"></span>
+    <span class="sep"></span>
+    <button id="free">Release target <kbd>U</kbd></button>
+    <button id="freeall">Release all <kbd>0</kbd></button>
+    <button id="morebtn">More <kbd>H</kbd></button>
+  </div>
+  <div id="more" hidden>
+    <div class="row names" id="names"></div>
+    <div class="row">
+      <label class="sl">Beam size <input type="range" id="bw" min="0.5" max="2.5" step="0.05"><output></output></label>
+      <button id="setbtn">Show set <kbd>G</kbd></button>
+      <button id="mapbtn">Map marks &amp; projector <kbd>C</kbd></button>
+      <button id="mir">Mirror (rear projection) <kbd>M</kbd></button>
+      <button id="fs">Fullscreen <kbd>Z</kbd></button>
+      <button id="hide">Hide panel</button>
+    </div>
+    <p class="note">Pick a target (1–5, or click a hero on stage), then cast. Ray of Frost encases them in ice; Hold Person wraps them in a slow pink-red binding glow. Both stay until you release that hero (U) or everyone (0). Scorching Ray hits with an explosion of sparks; Shielded Ray is the same ray stopped dead by a magic shield in front of the target. Drag the Lich and heroes on stage; H cycles this panel: full, slim, hidden.</p>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+{
+const $ = s => document.querySelector(s);
+const DEF_H = [[-7, -1, 0], [-3.5, 0, 0], [0, -5, 0], [3.5, 0, 0], [7, -1, 0]];   // x, z, surface height (ft)
+const DEF_L = [0, -13, 13], DEF_CAM = { d: 46, h: 10, aim: 6, fov: 32, x: 0 };
+const HCOL = ['#ff8a5c', '#ffd25c', '#7be07b', '#5cc8ff', '#c08cff'];
+const st = { mirror: false, set: false, more: false, bw: 1, tgt: 0, names: ['Hero 1', 'Hero 2', 'Hero 3', 'Hero 4', 'Hero 5'] };
+try { Object.assign(st, JSON.parse(localStorage.getItem('lich-stage') || '{}')); } catch (e) {}
+const okH = h => Array.isArray(h) && h.length === 5 && h.every(a => Array.isArray(a) && a.length === 3 && a.every(Number.isFinite));
+if (!okH(st.h)) st.h = DEF_H.map(a => a.slice());
+if (!Array.isArray(st.l) || st.l.length !== 3) st.l = DEF_L.slice();
+if (!st.cam || !Number.isFinite(st.cam.d)) st.cam = { ...DEF_CAM };
+if (!Array.isArray(st.names) || st.names.length !== 5) st.names = ['Hero 1', 'Hero 2', 'Hero 3', 'Hero 4', 'Hero 5'];
+const save = () => { try { localStorage.setItem('lich-stage', JSON.stringify(st)); } catch (e) {} };
+const toast = (msg, ms = 1800) => { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(() => t.hidden = true, ms); };
+
+if (!window.THREE) {
+  $('#load').textContent = 'The 3D library did not load. Check the internet connection and reload.';
+} else {
+const V = THREE.Vector3;
+const mix = (a, b, t) => a + (b - a) * t;
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const rnd = () => Math.random() * 2 - 1;
+
+/* ---------- renderer, camera (= the projector) ---------- */
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputEncoding = THREE.sRGBEncoding;
+renderer.setClearColor(0x000000, 1);
+$('#stage').appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 400);
+const CAM = new V(), LOOK = new V();
+const applyCam = () => {
+  const c = st.cam; CAM.set(c.x, c.h, -8 + c.d); LOOK.set(c.x, c.aim, -8);
+  camera.fov = c.fov; camera.aspect = innerWidth / innerHeight; camera.position.copy(CAM); camera.lookAt(LOOK);
+  camera.updateProjectionMatrix(); camera.updateMatrixWorld();
+};
+scene.add(new THREE.HemisphereLight(0xb0c0e0, 0x101014, .6));
+const sun = new THREE.DirectionalLight(0xffffff, .6); sun.position.set(6, 20, 25); scene.add(sun);
+const boltLight = new THREE.PointLight(0xa8d8ff, 0, 40, 1.5); scene.add(boltLight);
+
+const glowTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
+  const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(.25, 'rgba(255,255,255,.5)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c);
+})();
+const bandTex = (() => {   // across a bolt ribbon: black edges -> white core (additive)
+  const c = document.createElement('canvas'); c.width = 64; c.height = 2; const g = c.getContext('2d');
+  const gr = g.createLinearGradient(0, 0, 64, 0);
+  gr.addColorStop(0, '#000'); gr.addColorStop(.3, '#333'); gr.addColorStop(.45, '#bbb'); gr.addColorStop(.5, '#fff'); gr.addColorStop(.55, '#bbb'); gr.addColorStop(.7, '#333'); gr.addColorStop(1, '#000');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 2); return new THREE.CanvasTexture(c);
+})();
+const glowMat = color => new THREE.SpriteMaterial({ map: glowTex, color, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
+
+/* ---------- the set (feet; x+ = audience right, z+ = toward the house, floor y = 0) ---------- */
+const setG = new THREE.Group(); scene.add(setG);
+const setM = new THREE.MeshStandardMaterial({ color: 0x50535a, roughness: .92 });
+const floorM = new THREE.MeshStandardMaterial({ color: 0x3d4046, roughness: .95 });
+const darkM = new THREE.MeshStandardMaterial({ color: 0x2b2d31, roughness: 1 });
+const edgeM = new THREE.LineBasicMaterial({ color: 0x40434a });
+const solids = [];
+const addSolid = (geo, mat = setM, pos) => {
+  const m = new THREE.Mesh(geo, mat); if (pos) m.position.set(...pos); setG.add(m); solids.push(m);
+  const e = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 25), edgeM); e.position.copy(m.position); setG.add(e); return m;
+};
+const box = (x0, x1, y0, y1, z0, z1, mat) => addSolid(new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0), mat, [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2]);
+const extr = (pts, z0, z1, mat) => {
+  const g = new THREE.ExtrudeGeometry(new THREE.Shape(pts.map(p => new THREE.Vector2(p[0], p[1]))), { depth: z1 - z0, bevelEnabled: false });
+  g.translate(0, 0, z0); return addSolid(g, mat);
+};
+const stairs = (xa, xb, h, z0, z1, n) => {   // climbs from the floor at xa to height h at xb
+  const p = [[xa, 0]];
+  for (let k = 0; k < n; k++) { const x = xa + (xb - xa) * k / n; p.push([x, (k + 1) * h / n], [xa + (xb - xa) * (k + 1) / n, (k + 1) * h / n]); }
+  p.push([xb, 0]); return extr(p, z0, z1);
+};
+box(-24, 24, -.5, 0, -26, 3, floorM);                                   // floor + apron
+box(-24, 24, 0, 22, -27, -26, darkM);                                   // back wall
+box(-25, -21, 0, 22, -26, 3, darkM); box(21, 25, 0, 22, -26, 3, darkM); // side masking
+box(-25, 25, 17, 22, 2, 3, darkM);                                      // header
+// centre arch unit with a pointed opening and a curved cap
+(() => {
+  const p = [[-5, 0], [-3, 0], [-3, 5]];
+  for (let k = 0; k <= 8; k++) { const a = Math.PI - k / 8 * (Math.PI - Math.acos(.6 / 3.6)); p.push([.6 + 3.6 * Math.cos(a), 5 + 3.6 * Math.sin(a)]); }
+  for (let k = 8; k >= 0; k--) { const a = k / 8 * Math.acos(.6 / 3.6); p.push([-.6 + 3.6 * Math.cos(a), 5 + 3.6 * Math.sin(a)]); }
+  p.push([3, 0], [5, 0], [5, 10]);
+  for (let k = 1; k < 16; k++) { const x = 5 - k * 10 / 16; p.push([x, 10 + 3 * Math.sqrt(1 - (x / 5) ** 2)]); }
+  p.push([-5, 10]);
+  extr(p, -15, -11);
+  box(-3, 3, 0, 8.5, -15.6, -15, darkM);                               // dark backing behind the opening
+})();
+box(-11, -5, 0, 10, -15, -11); extr([[-13, 0], [-11, 0], [-11, 10], [-12, 10], [-12, 9], [-13, 9]], -15, -11);   // SL wall
+box(5, 13, 0, 10, -15, -11); box(6.6, 9, 0, 7, -11, -10.95, darkM);                                              // SR wall + door
+stairs(-21, -13, 8, -16, -12, 8); box(-16, -13, 0, 8, -12, -11);                                                   // SL escape stair
+box(13, 17, 0, 11, -15, -9); stairs(23, 17, 10, -16, -12, 9);                                                     // SR tower + stair
+box(-15, -10, 0, 6, -12, -9); box(-15, -6, 0, 3, -9, -4); box(-14, -9, 0, 1.5, -4, -2.5);                         // DSL platforms
+stairs(-6, -8.4, 3, -8.6, -6.4, 3);
+box(9, 14, 0, 5.5, -9, -3); box(5.5, 9, 0, 3, -8, -3); box(5.5, 8, 0, 1.2, -3, -2);                              // DSR platforms
+stairs(9, 10.6, 5.5, -9, -6.6, 3);
+// Agnes mannequin
+const fig = new THREE.Group(); setG.add(fig);
+const woodM = new THREE.MeshStandardMaterial({ color: 0xc99a5b, roughness: .55 });
+const part = (geo, x, y, sx = 1, sy = 1, sz = 1) => { const m = new THREE.Mesh(geo, woodM); m.position.set(x, y, 0); m.scale.set(sx, sy, sz); fig.add(m); };
+part(new THREE.SphereGeometry(.36, 16, 12), 0, 5.08, .85, 1.17, .95);            // head: top at 5.5 ft (5'6")
+part(new THREE.CylinderGeometry(.08, .1, .3, 8), 0, 4.62);                        // neck
+part(new THREE.CylinderGeometry(.5, .36, 1.75, 12), 0, 3.6);                       // torso
+part(new THREE.CylinderGeometry(.38, .44, .6, 12), 0, 2.5);                        // hips
+for (const s of [-1, 1]) { part(new THREE.CylinderGeometry(.18, .12, 2.3, 8), s * .22, 1.17); part(new THREE.CylinderGeometry(.12, .09, 1.95, 8), s * .68, 3.45); }
+part(new THREE.CylinderGeometry(.8, .8, .08, 24), 0, .04);
+const figHit = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 5.6, 12), new THREE.MeshBasicMaterial()); figHit.position.y = 2.8; figHit.visible = false; fig.add(figHit);   // invisible grab handle, works even with the set hidden
+setG.visible = false;
+
+/* ---------- surface height map: lets bolts crawl over floors and climb platforms ---------- */
+const HX0 = -24, HZ0 = -26, HS = .25, HNX = 193, HNZ = 117, HL = 3, hgt = new Float32Array(HNX * HNZ * HL).fill(NaN);
+{ // every upward-facing surface in each cell (floor under the arch AND the arch top, etc.)
+  const rc = new THREE.Raycaster(), down = new V(0, -1, 0), up = new THREE.Raycaster(), upDir = new V(0, 1, 0);
+  scene.updateMatrixWorld(true);
+  const mats = [setM, floorM, darkM]; mats.forEach(m => m.side = THREE.DoubleSide);
+  for (let i = 0; i < HNX; i++) for (let j = 0; j < HNZ; j++) {
+    const x = HX0 + i * HS, z = HZ0 + j * HS;
+    rc.set(new V(x, 40, z), down); rc.far = Infinity; let n = 0; const ups = [];
+    for (const h of rc.intersectObjects(solids, false))
+      if (h.face.normal.clone().transformDirection(h.object.matrixWorld).y > .7) ups.push(h.point.y);
+    for (const y of ups) {   // a top surface counts only with headroom above it (not the floor buried under a platform)
+      if (n >= HL) break;
+      up.set(new V(x, y + .05, z), upDir);
+      const hs = up.intersectObjects(solids, false);
+      if (hs.length % 2 === 1 || (hs.length && hs[0].distance < 2.5)) continue;   // buried inside a solid, or no headroom
+      hgt[(i * HNZ + j) * HL + n++] = y;
+    }
+  }
+  mats.forEach(m => m.side = THREE.FrontSide);
+}
+const cell = (x, z) => (clamp(Math.round((x - HX0) / HS), 0, HNX - 1) * HNZ + clamp(Math.round((z - HZ0) / HS), 0, HNZ - 1)) * HL;
+// the walkable surface here closest to where the bolt already is; null if it would have to climb more than maxClimb
+function surfAt(x, z, prev, maxClimb = Infinity) {
+  const c = cell(x, z); let best = null, bd = 1e9;
+  for (let k = 0; k < HL; k++) { const h = hgt[c + k]; if (h !== h) continue; if (h > prev + maxClimb) continue; const d = Math.abs(h - prev); if (d < bd) { bd = d; best = h; } }
+  return best;
+}
+const heightAt = (x, z, prev = 0) => { const h = surfAt(x, z, prev); return h === null ? prev : h; };
+
+/* ---------- bolt ribbons: every frame the effects rebuild camera-facing glowing strips ---------- */
+const RMAX = 60000, rPos = new Float32Array(RMAX * 3), rUv = new Float32Array(RMAX * 2), rCol = new Float32Array(RMAX * 3);
+const rGeo = new THREE.BufferGeometry();
+rGeo.setAttribute('position', new THREE.BufferAttribute(rPos, 3)); rGeo.setAttribute('uv', new THREE.BufferAttribute(rUv, 2)); rGeo.setAttribute('color', new THREE.BufferAttribute(rCol, 3));
+const rMesh = new THREE.Mesh(rGeo, new THREE.MeshBasicMaterial({ map: bandTex, vertexColors: true, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, side: THREE.DoubleSide }));
+rMesh.frustumCulled = false; rMesh.renderOrder = 10; rMesh.layers.set(1); scene.add(rMesh);
+let rN = 0;
+const _t = new V(), _v = new V(), _s0 = new V(), _s1 = new V();
+const side = (pts, i, w, out) => {
+  const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
+  _t.subVectors(b, a); _v.subVectors(camera.position, pts[i]);
+  return out.crossVectors(_t, _v).normalize().multiplyScalar(w / 2);
+};
+function ribbon(pts, w, c, k = 1, n = pts.length) {
+  w *= st.bw;
+  for (let i = 0; i < n - 1 && rN + 6 <= RMAX; i++) {
+    const a = pts[i], b = pts[i + 1]; side(pts, i, w, _s0); side(pts, i + 1, w, _s1);
+    const q = [[a, _s0, -1, 0], [a, _s0, 1, 1], [b, _s1, -1, 0], [b, _s1, -1, 0], [a, _s0, 1, 1], [b, _s1, 1, 1]];
+    for (const [p, s, sg, u] of q) {
+      rPos[rN * 3] = p.x + s.x * sg; rPos[rN * 3 + 1] = p.y + s.y * sg; rPos[rN * 3 + 2] = p.z + s.z * sg;
+      rUv[rN * 2] = u; rUv[rN * 2 + 1] = 0; rCol[rN * 3] = c[0] * k; rCol[rN * 3 + 1] = c[1] * k; rCol[rN * 3 + 2] = c[2] * k; rN++;
+    }
+  }
+}
+const GLOW = [.25, .45, 1], CORE = [.92, .97, 1];
+const bolt = (pts, w, k, n) => { ribbon(pts, w * 1.25, GLOW, k * .8, n); ribbon(pts, w * .26, CORE, k, n); };
+
+// sprites for impact glows, recycled every frame
+const sprites = []; let sN = 0;
+function glow(p, size, k, color = 0x9fd4ff) {
+  let s = sprites[sN++];
+  if (!s) { s = new THREE.Sprite(glowMat(0xffffff)); s.renderOrder = 11; s.layers.set(1); scene.add(s); sprites.push(s); }
+  s.visible = true; s.position.copy(p); s.scale.setScalar(size); s.material.color.setHex(color); s.material.opacity = clamp(k, 0, 1);
+}
+
+/* ---------- bolt shapes ---------- */
+function jag3(a, b, depth, amp) {   // 3D midpoint displacement
+  let pts = [a.clone(), b.clone()];
+  for (let d = 0; d < depth; d++) {
+    const nx = [pts[0]];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p = pts[i], q = pts[i + 1], L = p.distanceTo(q), m = p.clone().add(q).multiplyScalar(.5);
+      m.add(new V(rnd(), rnd(), rnd()).multiplyScalar(L * amp)); nx.push(m, q);
+    }
+    pts = nx;
+  }
+  return pts;
+}
+camera.layers.enableAll();
+const lichFig = fig, lichHit = figHit;
+// five hero mannequins (show only with the set) + invisible grab handles that work with the set hidden
+const heroes = st.h.map((h, i) => {
+  const g = fig.clone(true); g.traverse(o => { if (o.isMesh && o.material === woodM) { o.material = woodM.clone(); o.material.color.set(HCOL[i]); } });
+  setG.add(g);
+  const hit = g.children.find(o => o.geometry && o.geometry.type === 'CylinderGeometry' && !o.visible);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(1.15, 1.45, 40), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .9, side: THREE.DoubleSide }));
+  ring.rotation.x = -Math.PI / 2; ring.position.y = .1; g.add(ring);
+  return { g, hit, ring, frozen: null, held: null, ice: null, aura: null };
+});
+lichFig.traverse(o => { if (o.isMesh && o.material === woodM) o.material = new THREE.MeshStandardMaterial({ color: 0x2f4a3f, roughness: .7 }); });
+
+/* ---------- positions ---------- */
+const lPos = () => new V(st.l[0], st.l[2], st.l[1]);
+const hPos = i => new V(st.h[i][0], st.h[i][2], st.h[i][1]);
+const hand = () => lPos().add(new V(.6, 5.4, .7));
+const chest = i => hPos(i).add(new V(0, 3.9, 0));
+let T = 0, fx = [];
+const spellLight = boltLight;
+
+/* ---------- sparks (fire, ice shards) ---------- */
+const SP = 2400, sPos = new Float32Array(SP * 3), sCol = new Float32Array(SP * 3), sVel = new Float32Array(SP * 3), sLife = new Float32Array(SP), sMax = new Float32Array(SP), sC = new Float32Array(SP * 3), sG = new Float32Array(SP);
+for (let i = 0; i < SP; i++) sPos[i * 3 + 1] = -999;
+const sGeo = new THREE.BufferGeometry(); sGeo.setAttribute('position', new THREE.BufferAttribute(sPos, 3)); sGeo.setAttribute('color', new THREE.BufferAttribute(sCol, 3));
+const sparks = new THREE.Points(sGeo, new THREE.PointsMaterial({ size: .32, map: glowTex, vertexColors: true, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+sparks.frustumCulled = false; sparks.renderOrder = 12; scene.add(sparks); let sI = 0;
+function emit(p, v, life, c, grav = 18) {
+  const i = sI++ % SP; sPos.set([p.x, p.y, p.z], i * 3); sVel.set([v.x, v.y, v.z], i * 3); sMax[i] = sLife[i] = life; sC.set(c, i * 3); sG[i] = grav;
+}
+function stepSparks(dt) {
+  for (let i = 0; i < SP; i++) {
+    if (sLife[i] <= 0) continue; sLife[i] -= dt; const k = i * 3;
+    if (sLife[i] <= 0) { sPos[k + 1] = -999; sCol[k] = sCol[k + 1] = sCol[k + 2] = 0; continue; }
+    sVel[k + 1] -= sG[i] * dt; const dr = Math.exp(-.6 * dt); sVel[k] *= dr; sVel[k + 2] *= dr;
+    sPos[k] += sVel[k] * dt; sPos[k + 1] += sVel[k + 1] * dt; sPos[k + 2] += sVel[k + 2] * dt;
+    const fl = heightAt(sPos[k], sPos[k + 2], sPos[k + 1]);
+    if (sPos[k + 1] < fl && sPos[k + 1] > fl - 1) { sPos[k + 1] = fl; sVel[k + 1] *= -.35; sVel[k] *= .6; sVel[k + 2] *= .6; }
+    const f = Math.min(1, sLife[i] / sMax[i] * 1.6);
+    sCol[k] = sC[k] * f; sCol[k + 1] = sC[k + 1] * f; sCol[k + 2] = sC[k + 2] * f;
+  }
+  sGeo.attributes.position.needsUpdate = true; sGeo.attributes.color.needsUpdate = true;
+}
+const randDir = () => new V(rnd(), rnd(), rnd()).normalize();
+
+/* ---------- beams ---------- */
+const beamRibbon = (pts, w, glowC, coreC, k, n) => { ribbon(pts, w * 1.3, glowC, k * .85, n); ribbon(pts, w * .3, coreC, k, n); };
+function straight(a, b, n, wob, t, seed) {   // gently wobbling line
+  const pts = [];
+  const d = new V().subVectors(b, a), L = d.length(), up = new V(0, 1, 0), sd = new V().crossVectors(d, up).normalize(), u2 = new V().crossVectors(sd, d).normalize();
+  for (let i = 0; i <= n; i++) {
+    const u = i / n, e = Math.sin(Math.PI * u);
+    const w = wob * e * L * .02;
+    pts.push(a.clone().addScaledVector(d, u).addScaledVector(sd, Math.sin(u * 23 + t * 19 + seed) * w).addScaledVector(u2, Math.sin(u * 17 - t * 23 + seed * 2) * w));
+  }
+  return pts;
+}
+function helix(a, b, n, r, turns, phase) {
+  const pts = [], d = new V().subVectors(b, a), sd = new V().crossVectors(d, new V(0, 1, 0)).normalize(), u2 = new V().crossVectors(sd, d).normalize();
+  for (let i = 0; i <= n; i++) { const u = i / n, ang = u * turns * 6.2832 + phase, rr = r * Math.sin(Math.PI * Math.min(1, u * 1.2));
+    pts.push(a.clone().addScaledVector(d, u).addScaledVector(sd, Math.cos(ang) * rr).addScaledVector(u2, Math.sin(ang) * rr)); }
+  return pts;
+}
+
+/* ---------- ice encasement ---------- */
+const iceMat = () => new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  uniforms: { uA: { value: 0 }, uT: { value: 0 } },
+  vertexShader: `varying vec3 vN; varying vec3 vV; varying float vY; void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); vY = (modelMatrix * vec4(position, 1.)).y; gl_Position = projectionMatrix * mv; }`,
+  fragmentShader: `uniform float uA; uniform float uT; varying vec3 vN; varying vec3 vV; varying float vY;
+    void main(){ float f = pow(1. - abs(dot(vN, vV)), 2.); float glint = pow(max(0., sin(vY * 3. - uT * 1.5)), 30.) * .6;
+      vec3 c = mix(vec3(.25, .55, .9), vec3(.85, .97, 1.), f) ; float a = uA * (.18 + .9 * f + glint);
+      gl_FragColor = vec4(c * a, a); }` });
+function buildIce() {
+  const g = new THREE.Group(), crystals = [];
+  const m = iceMat();
+  const edgeM = new THREE.LineBasicMaterial({ color: 0xbfe8ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
+  for (let k = 0; k < 34; k++) {
+    const y = Math.random() * 5.4, a = Math.random() * 6.2832, r = .45 + Math.random() * .55 - (y > 4.6 ? .2 : 0);
+    const h = .9 + Math.random() * 1.6, w = .28 + Math.random() * .32;
+    const geo = new THREE.OctahedronGeometry(1, 0); geo.scale(w, h, w * (.7 + Math.random() * .5));
+    const c = new THREE.Mesh(geo, m); const holder = new THREE.Group(); holder.add(c);
+    const e = new THREE.LineSegments(new THREE.EdgesGeometry(geo), edgeM); holder.add(e);
+    holder.position.set(Math.cos(a) * r, y + h * .3, Math.sin(a) * r);
+    holder.rotation.set(rnd() * .5, Math.random() * 6.28, rnd() * .55 + Math.cos(a) * .25);
+    holder.userData = { y, s: 0 }; g.add(holder); crystals.push(holder);
+  }
+  const shell = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.25, 5.8, 9, 1, true), m); shell.position.y = 2.9; g.add(shell);
+  const fr = new THREE.Mesh(new THREE.RingGeometry(.2, 1, 48), new THREE.MeshBasicMaterial({ color: 0x9fd8ff, map: glowTex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+  fr.rotation.x = -Math.PI / 2; fr.position.y = .06; g.add(fr);
+  scene.add(g); g.visible = false;
+  return { g, crystals, m, edgeM, shell, fr };
+}
+function stepIce(h, i, t, dt) {
+  const z = h.frozen, ice = h.ice; if (!ice) return;
+  if (!z) { ice.g.visible = false; return; }
+  const u = t - z.t0, out = z.thawT ? smooth(0, .9, t - z.thawT) : 0;
+  if (z.thawT && t - z.thawT > 1) { h.frozen = null; ice.g.visible = false; return; }
+  ice.g.visible = true; ice.g.position.copy(hPos(i));
+  ice.crystals.forEach(c => { const s = smooth(c.userData.y / 5.4 * .5, c.userData.y / 5.4 * .5 + .25, u) * (1 - out); c.scale.setScalar(Math.max(.001, s)); });
+  ice.m.uniforms.uA.value = smooth(0, .8, u) * (1 - out) * .9; ice.m.uniforms.uT.value = t;
+  ice.edgeM.opacity = smooth(0, .8, u) * (1 - out) * .8;
+  ice.shell.scale.set(1, Math.max(.001, smooth(0, .8, u)), 1); ice.shell.position.y = 2.9 * smooth(0, .8, u);
+  ice.fr.scale.setScalar(2.4 * smooth(0, .5, u)); ice.fr.material.opacity = .6 * (1 - out);
+  if (Math.random() < dt * 4 * (1 - out)) glowTwinkles.push({ p: hPos(i).add(new V(rnd() * 1.1, Math.random() * 5.6, rnd() * 1.1)), t0: t });
+}
+const glowTwinkles = [];
+
+/* ---------- hold person aura ---------- */
+function buildAura() {
+  const g = new THREE.Group();
+  const m = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    uniforms: { uA: { value: 0 }, uT: { value: 0 } },
+    vertexShader: `varying vec3 vN; varying vec3 vV; varying vec2 vUv; void main(){ vUv = uv; vec4 mv = modelViewMatrix * vec4(position, 1.); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `uniform float uA; uniform float uT; varying vec3 vN; varying vec3 vV; varying vec2 vUv;
+      void main(){ float f = pow(1. - abs(dot(vN, vV)), 1.6);
+        float rise = .55 + .45 * sin(vUv.y * 14. - uT * 1.6 + vUv.x * 6.2832 * 2.);
+        float a = uA * f * (1. - smoothstep(.55, 1., vUv.y)) * (.6 + .4 * rise) * (.85 + .15 * sin(uT * 2.2));
+        gl_FragColor = vec4(vec3(1., .3, .42) * a, a); }` });
+  const shell = new THREE.Mesh(new THREE.CylinderGeometry(.95, 1.05, 6.4, 32, 1, true), m); shell.position.y = 3.2; g.add(shell);
+  const bands = [1.3, 2.9, 4.5].map((y, k) => {
+    const b = new THREE.Mesh(new THREE.TorusGeometry(1.05, .025, 6, 64), new THREE.MeshBasicMaterial({ color: 0xff5a7a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+    b.rotation.x = Math.PI / 2; b.position.y = y; b.userData = { y, k }; g.add(b); return b;
+  });
+  const glow = new THREE.Sprite(glowMat(0xff4a6a)); glow.position.y = 3; glow.scale.set(4, 7.5, 1); g.add(glow);
+  scene.add(g); g.visible = false;
+  return { g, m, bands, glow };
+}
+function stepAura(h, i, t) {
+  const z = h.held, a = h.aura; if (!a) return;
+  if (!z) { a.g.visible = false; return; }
+  const u = t - z.t0, out = z.relT ? smooth(0, .8, t - z.relT) : 0;
+  if (z.relT && t - z.relT > .9) { h.held = null; a.g.visible = false; return; }
+  const k = smooth(0, 1.4, u) * (1 - out);
+  a.g.visible = true; a.g.position.copy(hPos(i));
+  a.m.uniforms.uA.value = .75 * k; a.m.uniforms.uT.value = t;
+  a.bands.forEach(b => { const d = b.userData; b.position.y = d.y + Math.sin(t * .9 + d.k * 2) * .12; b.rotation.z = t * (d.k % 2 ? -.4 : .4); b.material.opacity = .45 * k * (.7 + .3 * Math.sin(t * 2 + d.k)); b.scale.setScalar(mix(1.8, 1, smooth(0, 1.2, u))); });
+  a.glow.material.opacity = .22 * k * (.8 + .2 * Math.sin(t * 1.7));
+}
+
+/* ---------- shield ---------- */
+const shieldMat = () => new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  uniforms: { uA: { value: 0 }, uT: { value: 0 }, uHit: { value: 0 } },
+  vertexShader: `varying vec3 vP; varying vec3 vN; varying vec3 vV; void main(){ vP = position; vec4 mv = modelViewMatrix * vec4(position, 1.); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
+  fragmentShader: `uniform float uA; uniform float uT; uniform float uHit; varying vec3 vP; varying vec3 vN; varying vec3 vV;
+    const vec2 S = vec2(1., 1.7320508);
+    vec2 hexl(vec2 p){ vec4 c = floor(vec4(p, p - vec2(.5, 1.)) / S.xyxy) + .5; vec4 h = vec4(p - c.xy * S, p - (c.zw + .5) * S); return dot(h.xy, h.xy) < dot(h.zw, h.zw) ? h.xy : h.zw; }
+    float hexd(vec2 p){ p = abs(p); return max(dot(p, S * .5), p.x); }
+    void main(){
+      vec3 q = normalize(vP);
+      vec2 uv = q.xy / (1. + q.z) * 9.;                    // flattened view of the dome, so the cells stay even
+      float edge = smoothstep(.40, .49, hexd(hexl(uv)));
+      float d = acos(clamp(q.z, -1., 1.));                         // angle from the impact point (shield faces +z)
+      float ripple = sin(d * 18. - uT * 16.) * .5 + .5; ripple *= exp(-d * 1.6) * uHit;
+      float f = pow(1. - abs(dot(vN, vV)), 1.5);
+      float rim = smoothstep(.95, 1.35, d);
+      float a = uA * (.12 + .55 * edge + .5 * f + .9 * ripple + 1.2 * smoothstep(.35, 0., d) * uHit) * (1. - rim);
+      vec3 c = mix(vec3(.35, .8, 1.), vec3(1., .9, .55), ripple * .7 + smoothstep(.3, 0., d) * uHit);
+      gl_FragColor = vec4(c * a, a);
+    }` });
+
+/* ---------- spells ---------- */
+const FROST_G = [.2, .5, 1], FROST_C = [.85, .96, 1];
+const FIRE_G = [1, .35, .05], FIRE_C = [1, .88, .55];
+function charge(t0, dur, color) {
+  return { t0, dur, draw(t) { const u = (t - t0) / dur, p = hand();
+    glow(p, 1.5 + 3 * u, .4 + .6 * u, color); glow(p, .8, 1, 0xffffff);
+    spellLight.position.copy(p); spellLight.color.setHex(color); spellLight.intensity = Math.max(spellLight.intensity, 3 * u);
+    if (Math.random() < .6) { const d = randDir(); emit(p.clone().addScaledVector(d, 1.8), d.multiplyScalar(-4), .4, new THREE.Color(color).toArray(), 0); } } };
+}
+function rayOfFrost(i) {
+  const t0 = T, hit = t0 + .55;
+  fx.push(charge(t0, .35, 0x7ec8ff));
+  fx.push({ t0: t0 + .35, dur: 1.45, draw(t) {
+    const u = t - (t0 + .35), lead = smooth(0, .2, u), k = 1 - smooth(1.05, 1.45, u), a = hand(), b = chest(i);
+    const end = a.clone().lerp(b, lead), n = 40;
+    beamRibbon(straight(a, end, n, .6, t, 1), .45, FROST_G, FROST_C, k, n + 1);
+    beamRibbon(helix(a, end, 60, .35, 6, t * 9), .12, FROST_G, FROST_C, k * .8, 61);
+    beamRibbon(helix(a, end, 60, .35, 6, t * 9 + 3.14), .12, FROST_G, FROST_C, k * .8, 61);
+    glow(a, 2.4, k, 0x9fd8ff); glow(end, 3 + Math.random(), k, 0xcfeeff);
+    if (Math.random() < .8 * k) { const p = a.clone().lerp(end, Math.random()); emit(p, randDir().multiplyScalar(1.5), .8, [.6, .85, 1], 2); }
+    spellLight.position.copy(end); spellLight.color.setHex(0x8ccfff); spellLight.intensity = Math.max(spellLight.intensity, 4 * k);
+  } });
+  fx.push({ t0: hit, dur: .01, draw() {
+    const h = heroes[i]; h.held && (h.held.relT = h.held.relT || T);
+    if (!h.ice) h.ice = buildIce();
+    h.frozen = { t0: T };
+    const p = chest(i); for (let n = 0; n < 120; n++) emit(p, randDir().multiplyScalar(4 + Math.random() * 6), .9 + Math.random() * .6, [.7, .9, 1], 14);
+    fx.push({ t0: T, dur: .5, draw(t) { const u = (t - T0) / .5; glow(p, 6 + 6 * u, 1 - u, 0xdff4ff); } });
+    const T0 = T;
+  } });
+  toast(`Ray of Frost → ${st.names[i]}`);
+}
+function holdPerson(i) {
+  const t0 = T, travel = 1.3;
+  fx.push(charge(t0, .5, 0xff5a7a));
+  const seeds = Array.from({ length: 40 }, () => [Math.random(), Math.random() * 6.28, .4 + Math.random() * .6]);
+  fx.push({ t0: t0 + .4, dur: travel + .8, draw(t) {
+    const u = t - (t0 + .4), a = hand(), b = chest(i), d = new V().subVectors(b, a);
+    const sd = new V().crossVectors(d, new V(0, 1, 0)).normalize(), up = new V().crossVectors(sd, d).normalize();
+    seeds.forEach(([o, ph, sp]) => {
+      const p = clamp(u / travel * (1.2 + sp * .4) - o * .6, 0, 1); if (p <= 0) return;
+      const arc = Math.sin(Math.PI * p) * 1.4;
+      let pos = a.clone().addScaledVector(d, p).addScaledVector(up, arc + Math.sin(p * 9 + ph) * .35).addScaledVector(sd, Math.cos(p * 7 + ph) * .35);
+      if (p >= 1) { const w = (u - travel) * 3 + ph; pos = b.clone().add(new V(Math.cos(w) * 1.1, Math.sin(ph * 3 + u) * 2, Math.sin(w) * 1.1)); }
+      const k = (1 - smooth(travel + .2, travel + .8, u)) * .75;
+      glow(pos, .55, k, 0xff6a8a);
+    });
+  } });
+  fx.push({ t0: t0 + .4 + travel * .85, dur: .01, draw() { const h = heroes[i]; if (!h.aura) h.aura = buildAura(); h.held = { t0: T }; } });
+  toast(`Hold Person → ${st.names[i]}`);
+}
+function fireBeam(a, b, t, k) {
+  const n = 34, pts = jag3(a, b, 5, .025);
+  for (let j = 1; j < pts.length - 1; j++) pts[j].add(new V(rnd(), rnd(), rnd()).multiplyScalar(.08));
+  beamRibbon(pts, .75, FIRE_G, FIRE_C, k);
+  beamRibbon(jag3(a, b, 4, .05), .25, [1, .55, .1], FIRE_C, k * .7);
+  for (let j = 0; j < 3; j++) if (Math.random() < .9 * k) { const p = a.clone().lerp(b, Math.random()); emit(p, randDir().multiplyScalar(2).add(new V(0, 2.5, 0)), .5 + Math.random() * .4, [1, .55, .15], -2); }
+}
+function scorchingRay(i) {
+  const t0 = T, travel = .3;
+  fx.push(charge(t0, .3, 0xff7a20));
+  fx.push({ t0: t0 + .3, dur: travel + .55, draw(t) {
+    const u = t - (t0 + .3), lead = smooth(0, travel, u), k = 1 - smooth(travel + .25, travel + .55, u), a = hand(), b = chest(i);
+    const head = a.clone().lerp(b, lead), tail = a.clone().lerp(b, Math.max(0, lead - .55 + .55 * smooth(travel, travel + .2, u) * 0));
+    fireBeam(tail, head, t, k); glow(head, 2.6, k, 0xffb060); glow(a, 2.2, k * .9, 0xff8a30);
+    spellLight.position.copy(head); spellLight.color.setHex(0xff8a30); spellLight.intensity = Math.max(spellLight.intensity, 5 * k);
+  } });
+  fx.push({ t0: t0 + .3 + travel, dur: 1.6, draw(t) {
+    const u = t - (t0 + .3 + travel), p = chest(i);
+    if (!this.boom) { this.boom = 1; const back = new V().subVectors(hand(), p).normalize();
+      for (let n = 0; n < 260; n++) { const d = randDir().addScaledVector(back, .6).normalize(); emit(p, d.multiplyScalar(5 + Math.random() * 12), .6 + Math.random() * 1.1, Math.random() < .5 ? [1, .6, .15] : [1, .85, .4], 20); } }
+    glow(p, 5 + 10 * smooth(0, .25, u), (1 - smooth(0, .45, u)), 0xffd08a);
+    glow(p, 4, (1 - smooth(.2, 1.6, u)) * .7, 0xff6a20);
+    for (let n = 0; n < 3; n++) if (Math.random() < (1 - u / 1.6)) emit(hPos(i).add(new V(rnd() * .7, Math.random() * 5, rnd() * .7)), new V(rnd(), 2 + Math.random() * 2, rnd()), .5, [1, .45, .1], -3);
+  } });
+  toast(`Scorching Ray → ${st.names[i]}`);
+}
+function shieldedRay(i) {
+  const t0 = T, travel = .3, hold = 1.9, R = 2.5;
+  const sg = new THREE.SphereGeometry(R, 48, 24, 0, Math.PI * 2, 0, 1.2); sg.rotateX(Math.PI / 2);   // cap now centred on +z
+  const sm = shieldMat(), shield = new THREE.Mesh(sg, sm);
+  shield.renderOrder = 13; scene.add(shield);
+  fx.push(charge(t0, .3, 0xff7a20));
+  fx.push({ t0, dur: .3 + travel + hold + .9, draw(t) {
+    const u = t - t0, c = chest(i), dir = new V().subVectors(hand(), c).normalize();
+    shield.position.copy(c); shield.quaternion.setFromUnitVectors(new V(0, 0, 1), dir);   // dome bulges toward the Lich
+    const hitting = u > .3 + travel && u < .3 + travel + hold;
+    sm.uniforms.uA.value = smooth(.05, .3, u) * (1 - smooth(.3 + travel + hold + .2, .3 + travel + hold + .9, u)) * (hitting ? .9 + .3 * Math.random() : .8);
+    sm.uniforms.uT.value = t; sm.uniforms.uHit.value = hitting ? 1 : mix(sm.uniforms.uHit.value, 0, .1);
+    const imp = c.clone().addScaledVector(dir, R);
+    if (u > .3) {
+      const bu = u - .3, lead = smooth(0, travel, bu), k = 1 - smooth(travel + hold, travel + hold + .25, bu), a = hand();
+      const head = a.clone().lerp(imp, lead);
+      fireBeam(a, head, t, k); glow(a, 2.2, k * .9, 0xff8a30);
+      if (hitting) {
+        glow(imp, 3.5 + Math.random() * 1.5, 1, 0xffe0a0); glow(imp, 7, .5, 0xff9a40);
+        const tan1 = new V().crossVectors(dir, new V(0, 1, 0)).normalize(), tan2 = new V().crossVectors(dir, tan1);
+        for (let n = 0; n < 9; n++) { const ang = Math.random() * 6.28, sp = 6 + Math.random() * 9;
+          const v = tan1.clone().multiplyScalar(Math.cos(ang)).addScaledVector(tan2, Math.sin(ang)).multiplyScalar(sp).addScaledVector(dir, 2 + Math.random() * 4);
+          emit(imp, v, .4 + Math.random() * .6, Math.random() < .5 ? [1, .65, .2] : [.6, .9, 1], 16); }
+        spellLight.position.copy(imp); spellLight.color.setHex(0xffa040); spellLight.intensity = Math.max(spellLight.intensity, 6);
+      }
+    }
+  }, end() { scene.remove(shield); sm.dispose(); shield.geometry.dispose(); } });
+  toast(`Scorching Ray → ${st.names[i]}, blocked by a shield`);
+}
+const release = i => { const h = heroes[i]; if (h.frozen && !h.frozen.thawT) { h.frozen.thawT = T; const p = chest(i); for (let n = 0; n < 80; n++) emit(p.clone().add(new V(rnd(), rnd() * 2, rnd())), randDir().multiplyScalar(3), 1, [.6, .85, 1], 14); } if (h.held && !h.held.relT) h.held.relT = T; };
+const cue = {
+  frost() { rayOfFrost(st.tgt); }, hold() { holdPerson(st.tgt); }, scorch() { scorchingRay(st.tgt); }, block() { shieldedRay(st.tgt); },
+  free() { release(st.tgt); toast(`${st.names[st.tgt]} released`); }, freeall() { heroes.forEach((h, i) => release(i)); toast('Everyone released'); }
+};
+
+/* ---------- picking ---------- */
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+const setRay = (cx, cy) => { let x = cx / innerWidth * 2 - 1; if (st.mirror) x = -x; ndc.set(x, 1 - cy / innerHeight * 2); ray.setFromCamera(ndc, camera); };
+const r2 = v => +v.toFixed(2);
+const hitFloor = () => {
+  const hit = ray.intersectObjects(solids, false)[0];
+  return hit && hit.face.normal.clone().transformDirection(hit.object.matrixWorld).y > .7 ? hit.point : null;
+};
+const grabbers = () => [lichHit, ...heroes.map(h => h.hit)];
+const hitFigure = () => { const hit = ray.intersectObjects(grabbers(), false)[0]; if (!hit) return null; const k = grabbers().indexOf(hit.object); return k === 0 ? 'l' : k - 1; };
+
+/* ---------- loop ---------- */
+function resize() { renderer.setSize(innerWidth, innerHeight, false); applyCam(); placeHandles(); }
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(.05, (now - last) / 1000); last = now; T += dt;
+  lichFig.position.copy(lPos());
+  heroes.forEach((h, i) => { h.g.position.copy(hPos(i)); h.ring.visible = i === st.tgt; h.ring.material.color.set(HCOL[i]); h.g.scale.setScalar(1); });
+  heroes.forEach((h, i) => { h.g.lookAt(lPos().setY(h.g.position.y)); });
+  rN = 0; sN = 0; spellLight.intensity *= .6;
+  fx = fx.filter(e => { if (T < e.t0) return true; if (T - e.t0 > e.dur && e.ran) { e.end && e.end(); return false; } e.draw(T); e.ran = 1; return true; });
+  heroes.forEach((h, i) => { stepIce(h, i, T, dt); stepAura(h, i, T); });
+  for (let j = glowTwinkles.length - 1; j >= 0; j--) { const g = glowTwinkles[j], u = (T - g.t0) / .5; if (u > 1) { glowTwinkles.splice(j, 1); continue; } glow(g.p, .9, Math.sin(Math.PI * u), 0xeaf8ff); }
+  for (let i = sN; i < sprites.length; i++) sprites[i].visible = false;
+  rGeo.setDrawRange(0, rN);
+  rGeo.attributes.position.needsUpdate = rGeo.attributes.uv.needsUpdate = rGeo.attributes.color.needsUpdate = true;
+  stepSparks(dt);
+  renderer.render(scene, camera);
+  if (!$('#map').hidden) placeHandles();
+  requestAnimationFrame(frame);
+}
+
+/* ---------- controls ---------- */
+const CUES = [['frost', 'Ray of Frost', 'F', 'frost'], ['hold', 'Hold Person', 'P', 'hold'], ['scorch', 'Scorching Ray', 'S', 'fire'], ['block', 'Shielded Ray', 'B', 'shield']];
+$('#cues').innerHTML = CUES.map(([id, l, k, c]) => `<button class="${c}" data-cue="${id}">${l} <kbd>${k}</kbd></button>`).join('');
+$('#cues').addEventListener('click', e => { const b = e.target.closest('button'); if (b) cue[b.dataset.cue](); });
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const renderTargets = () => {
+  $('#targets').innerHTML = st.names.map((n, i) => {
+    const h = heroes[i], tag = h.frozen && !h.frozen.thawT ? ' · frozen' : h.held && !h.held.relT ? ' · held' : '';
+    return `<button data-t="${i}" class="${i === st.tgt ? 'on' : ''}"><span style="width:10px;height:10px;border-radius:50%;background:${HCOL[i]}"></span>${esc(n)}<span class="st">${tag}</span> <kbd>${i + 1}</kbd></button>`;
+  }).join('');
+};
+const setTgt = i => { st.tgt = i; save(); renderTargets(); };
+$('#targets').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setTgt(+b.dataset.t); });
+setInterval(renderTargets, 600);
+$('#free').onclick = () => cue.free(); $('#freeall').onclick = () => cue.freeall();
+$('#names').innerHTML = '<span class="lab">Hero names</span>' + st.names.map((n, i) => `<input data-n="${i}" value="${esc(n)}" aria-label="Name of hero ${i + 1}">`).join('');
+$('#names').addEventListener('input', e => { const i = e.target.dataset.n; if (i === undefined) return; st.names[+i] = e.target.value.slice(0, 20) || `Hero ${+i + 1}`; save(); renderTargets(); });
+
+const setMore = v => { st.more = v; save(); $('#more').hidden = !v; $('#morebtn').classList.toggle('on', v); };
+$('#morebtn').onclick = () => setMore(!st.more);
+const toggleUI = () => { const ui = $('#ui'); if (ui.hidden) { ui.hidden = false; setMore(true); } else if (st.more) setMore(false); else ui.hidden = true; document.body.classList.toggle('clean', ui.hidden); };
+const setSet = v => { st.set = v; save(); setG.visible = v; renderer.setClearColor(v ? 0x15161a : 0x000000, 1); $('#setbtn').classList.toggle('on', v);
+  $('#mapset').classList.toggle('on', v); $('#mapset').innerHTML = `Set model: ${v ? 'on' : 'off'} <kbd>G</kbd>`; };
+const setMirror = v => { st.mirror = v; save(); $('#stage').classList.toggle('mirror', v); $('#mir').classList.toggle('on', v); };
+const fullscreen = () => { try { if (document.fullscreenElement) document.exitFullscreen(); else { const r = document.documentElement.requestFullscreen && document.documentElement.requestFullscreen(); if (r && r.catch) r.catch(() => {}); } } catch (e) {} };
+$('#setbtn').onclick = () => setSet(!st.set); $('#mapset').onclick = () => setSet(!st.set); $('#mir').onclick = () => setMirror(!st.mirror); $('#fs').onclick = fullscreen;
+$('#hide').onclick = () => { $('#ui').hidden = true; document.body.classList.add('clean'); };
+{ const el = $('#bw'), out = el.nextElementSibling; el.value = st.bw; out.textContent = Math.round(st.bw * 100) + '%'; el.oninput = () => { st.bw = +el.value; out.textContent = Math.round(st.bw * 100) + '%'; save(); }; }
+
+// on stage: click a hero to target it, drag the Lich or a hero to move them (works with the set hidden)
+let drag = null, moved = false;
+renderer.domElement.addEventListener('pointerdown', e => {
+  if (!$('#map').hidden) return; setRay(e.clientX, e.clientY);
+  const w = hitFigure(); if (w === null) return;
+  drag = w; moved = false; renderer.domElement.setPointerCapture(e.pointerId); renderer.domElement.style.cursor = 'grabbing'; e.preventDefault();
+});
+renderer.domElement.addEventListener('pointermove', e => {
+  if (!$('#map').hidden) return; setRay(e.clientX, e.clientY);
+  if (drag === null) { renderer.domElement.style.cursor = hitFigure() !== null ? 'grab' : ''; return; }
+  const p = hitFloor(); if (!p) return; moved = true;
+  const v = [r2(p.x), r2(p.z), r2(p.y)]; if (drag === 'l') st.l = v; else st.h[drag] = v;
+});
+const endDrag = () => { if (drag === null) return; if (!moved && drag !== 'l') setTgt(drag); drag = null; renderer.domElement.style.cursor = ''; save(); };
+renderer.domElement.addEventListener('pointerup', endDrag); renderer.domElement.addEventListener('pointercancel', endDrag);
+
+/* ---------- mapping mode ---------- */
+const project = v => { const p = v.clone().project(camera); let x = (p.x + 1) / 2; if (st.mirror) x = 1 - x; return [x * innerWidth, (1 - p.y) / 2 * innerHeight]; };
+function renderHandles() {
+  $('#handles').innerHTML = `<div class="hdl k" data-i="l"><b>L</b><span class="nm">Lich</span></div>` +
+    st.h.map((h, i) => `<div class="hdl" data-i="${i}" style="--c:${HCOL[i]}"><b>${i + 1}</b><span class="nm">${esc(st.names[i])}</span></div>`).join('');
+  placeHandles();
+}
+function placeHandles() {
+  if ($('#map').hidden) return;
+  document.querySelectorAll('#handles .hdl').forEach(el => { const i = el.dataset.i, [x, y] = project(i === 'l' ? lPos() : hPos(+i)); el.style.left = x + 'px'; el.style.top = y + 'px'; });
+}
+let mdrag = null;
+$('#handles').addEventListener('pointerdown', e => { const h = e.target.closest('.hdl'); if (!h) return; mdrag = h.dataset.i; h.setPointerCapture(e.pointerId); e.preventDefault(); });
+$('#handles').addEventListener('pointermove', e => {
+  if (mdrag === null) return; setRay(e.clientX, e.clientY); const p = hitFloor(); if (!p) return;
+  const v = [r2(p.x), r2(p.z), r2(p.y)]; if (mdrag === 'l') st.l = v; else st.h[+mdrag] = v; placeHandles();
+});
+const endM = () => { if (mdrag !== null) { mdrag = null; save(); } };
+$('#handles').addEventListener('pointerup', endM); $('#handles').addEventListener('pointercancel', endM);
+const CAL = [['d', 'Distance', 20, 90, .5, 'ft'], ['h', 'Height', -2, 30, .25, 'ft'], ['aim', 'Aim', -4, 16, .25, 'ft'], ['fov', 'Zoom', 15, 60, .25, '°'], ['x', 'Pan', -15, 15, .25, 'ft']];
+$('#calib').innerHTML = '<span class="lab">Projector</span>' + CAL.map(([k, l, a, b, s]) => `<label class="sl">${l} <input type="range" data-cal="${k}" min="${a}" max="${b}" step="${s}"><output></output></label>`).join('');
+const syncCal = () => document.querySelectorAll('[data-cal]').forEach(inp => { const c = CAL.find(r => r[0] === inp.dataset.cal); inp.value = st.cam[c[0]]; inp.nextElementSibling.textContent = st.cam[c[0]] + c[5]; });
+$('#calib').addEventListener('input', e => { const k = e.target.dataset.cal; if (!k) return; st.cam[k] = +e.target.value; save(); applyCam(); syncCal(); placeHandles(); });
+let setBefore = false;
+const toggleMap = () => { const m = $('#map'); m.hidden = !m.hidden; $('#mapbtn').classList.toggle('on', !m.hidden); if (!m.hidden) { setBefore = st.set; setSet(true); syncCal(); renderHandles(); } else setSet(setBefore); };
+$('#mapbtn').onclick = toggleMap; $('#mapdone').onclick = toggleMap;
+$('#mapreset').onclick = () => { st.h = DEF_H.map(a => a.slice()); st.l = DEF_L.slice(); save(); renderHandles(); };
+$('#camreset').onclick = () => { st.cam = { ...DEF_CAM }; save(); applyCam(); syncCal(); placeHandles(); };
+
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  const k = e.key.toLowerCase();
+  if (k >= '1' && k <= '5') setTgt(+k - 1);
+  else if (k === 'f') cue.frost(); else if (k === 'p') cue.hold(); else if (k === 's') cue.scorch(); else if (k === 'b') cue.block();
+  else if (k === 'u') cue.free(); else if (k === '0') cue.freeall();
+  else if (k === 'g') setSet(!st.set); else if (k === 'c') toggleMap();
+  else if (k === 'm') setMirror(!st.mirror); else if (k === 'z') fullscreen(); else if (k === 'h') toggleUI();
+});
+
+addEventListener('resize', resize); resize();
+setMirror(st.mirror); setSet(!!st.set); setMore(!!st.more); renderTargets();
+$('#load').remove();
+requestAnimationFrame(frame);
+window.__t = { cue, st, heroes, setTgt, get T() { return T; } };
+}
+}
+</script>
+</body></html>
