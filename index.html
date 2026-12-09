@@ -101,7 +101,7 @@ kbd{font:600 11px/1 Inter,system-ui,sans-serif;color:var(--acc);border:1px solid
       <button id="fs">Fullscreen <kbd>Z</kbd></button>
       <button id="hide">Hide panel</button>
     </div>
-    <p class="note">Pick a target (1–5, or click a hero on stage), then cast. Ray of Frost encases them in ice; Hold Person wraps them in a slow pink-red binding glow. Both stay until you release that hero (U) or everyone (0). Scorching Ray hits with an explosion of sparks; Shielded Ray is the same ray stopped dead by a magic shield in front of the target. Drag the Lich and heroes on stage; H cycles this panel: full, slim, hidden.</p>
+    <p class="note">Pick a target (1–5, or click a hero on stage), then cast. Ray of Frost encases them in ice; Hold Person wraps them in a slow pink-red binding glow. Both stay until you release that hero (U) or everyone (0). Scorching Ray hits with an explosion of sparks; Shield + reflect: the ray slams into a magic shield until the shield bursts and hurls the fire back up at the Lich, who burns in a column of flame and crumbles to ash. Shield only (N) blocks without the reflection. Drag the Lich and heroes on stage; H cycles this panel: full, slim, hidden.</p>
   </div>
 </div>
 
@@ -323,7 +323,7 @@ const spellLight = boltLight;
 const SP = 2400, sPos = new Float32Array(SP * 3), sCol = new Float32Array(SP * 3), sVel = new Float32Array(SP * 3), sLife = new Float32Array(SP), sMax = new Float32Array(SP), sC = new Float32Array(SP * 3), sG = new Float32Array(SP);
 for (let i = 0; i < SP; i++) sPos[i * 3 + 1] = -999;
 const sGeo = new THREE.BufferGeometry(); sGeo.setAttribute('position', new THREE.BufferAttribute(sPos, 3)); sGeo.setAttribute('color', new THREE.BufferAttribute(sCol, 3));
-const sparks = new THREE.Points(sGeo, new THREE.PointsMaterial({ size: .32, map: glowTex, vertexColors: true, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+const sparks = new THREE.Points(sGeo, new THREE.PointsMaterial({ size: .5, map: glowTex, vertexColors: true, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
 sparks.frustumCulled = false; sparks.renderOrder = 12; scene.add(sparks); let sI = 0;
 function emit(p, v, life, c, grav = 18) {
   const i = sI++ % SP; sPos.set([p.x, p.y, p.z], i * 3); sVel.set([v.x, v.y, v.z], i * 3); sMax[i] = sLife[i] = life; sC.set(c, i * 3); sG[i] = grav;
@@ -362,48 +362,51 @@ function helix(a, b, n, r, turns, phase) {
   return pts;
 }
 
-/* ---------- ice encasement ---------- */
+/* ---------- ice encasement: the crystal sculpt grows up over the hero ---------- */
 const iceMat = () => new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
-  uniforms: { uA: { value: 0 }, uT: { value: 0 } },
-  vertexShader: `varying vec3 vN; varying vec3 vV; varying float vY; void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); vY = (modelMatrix * vec4(position, 1.)).y; gl_Position = projectionMatrix * mv; }`,
-  fragmentShader: `uniform float uA; uniform float uT; varying vec3 vN; varying vec3 vV; varying float vY;
-    void main(){ float f = pow(1. - abs(dot(vN, vV)), 2.); float glint = pow(max(0., sin(vY * 3. - uT * 1.5)), 30.) * .6;
-      vec3 c = mix(vec3(.25, .55, .9), vec3(.85, .97, 1.), f) ; float a = uA * (.18 + .9 * f + glint);
-      gl_FragColor = vec4(c * a, a); }` });
+  uniforms: { uA: { value: 0 }, uT: { value: 0 }, uGrow: { value: 0 } },
+  vertexShader: `varying vec3 vN; varying vec3 vV; varying float vY; void main(){ vY = position.y; vec4 mv = modelViewMatrix * vec4(position, 1.); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
+  fragmentShader: `uniform float uA; uniform float uT; uniform float uGrow; varying vec3 vN; varying vec3 vV; varying float vY;
+    void main(){
+      if (vY > uGrow) discard;
+      float f = pow(1. - abs(dot(vN, vV)), 1.6);
+      float facet = pow(max(0., dot(vN, normalize(vec3(-.4, .7, .6)))), 6.);   // each flat face catches the light differently
+      float front = smoothstep(.6, 0., uGrow - vY) * step(uGrow, 7.3);        // bright frost line on the growing edge
+      float glint = pow(max(0., sin(vY * 2.2 + uT * 1.3 + vN.x * 5.)), 24.);
+      vec3 c = mix(vec3(.2, .5, .95), vec3(.9, .98, 1.), clamp(f + facet, 0., 1.));
+      float a = uA * (.16 + .75 * f + .9 * facet + .6 * glint + 1.4 * front);
+      gl_FragColor = vec4(c * a, a);
+    }` });
 function buildIce() {
-  const g = new THREE.Group(), crystals = [];
-  const m = iceMat();
-  const edgeM = new THREE.LineBasicMaterial({ color: 0xbfe8ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
-  for (let k = 0; k < 34; k++) {
-    const y = Math.random() * 5.4, a = Math.random() * 6.2832, r = .45 + Math.random() * .55 - (y > 4.6 ? .2 : 0);
-    const h = .9 + Math.random() * 1.6, w = .28 + Math.random() * .32;
-    const geo = new THREE.OctahedronGeometry(1, 0); geo.scale(w, h, w * (.7 + Math.random() * .5));
-    const c = new THREE.Mesh(geo, m); const holder = new THREE.Group(); holder.add(c);
-    const e = new THREE.LineSegments(new THREE.EdgesGeometry(geo), edgeM); holder.add(e);
-    holder.position.set(Math.cos(a) * r, y + h * .3, Math.sin(a) * r);
-    holder.rotation.set(rnd() * .5, Math.random() * 6.28, rnd() * .55 + Math.cos(a) * .25);
-    holder.userData = { y, s: 0 }; g.add(holder); crystals.push(holder);
-  }
-  const shell = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.25, 5.8, 9, 1, true), m); shell.position.y = 2.9; g.add(shell);
-  const fr = new THREE.Mesh(new THREE.RingGeometry(.2, 1, 48), new THREE.MeshBasicMaterial({ color: 0x9fd8ff, map: glowTex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+  if (!iceGeo) return null;
+  const g = new THREE.Group(), m = iceMat();
+  const mesh = new THREE.Mesh(iceGeo, m); g.add(mesh);
+  const fr = new THREE.Mesh(new THREE.CircleGeometry(1, 48), new THREE.MeshBasicMaterial({ color: 0x9fd8ff, map: glowTex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
   fr.rotation.x = -Math.PI / 2; fr.position.y = .06; g.add(fr);
+  const halo = new THREE.Sprite(glowMat(0x7ec8ff)); halo.position.y = 3.6; g.add(halo);
   scene.add(g); g.visible = false;
-  return { g, crystals, m, edgeM, shell, fr };
+  return { g, m, fr, halo, rot: Math.random() * 6.28 };
 }
 function stepIce(h, i, t, dt) {
-  const z = h.frozen, ice = h.ice; if (!ice) return;
-  if (!z) { ice.g.visible = false; return; }
+  const z = h.frozen; if (!z) { if (h.ice) h.ice.g.visible = false; return; }
+  if (!h.ice) h.ice = buildIce(); const ice = h.ice; if (!ice) return;
   const u = t - z.t0, out = z.thawT ? smooth(0, .9, t - z.thawT) : 0;
   if (z.thawT && t - z.thawT > 1) { h.frozen = null; ice.g.visible = false; return; }
-  ice.g.visible = true; ice.g.position.copy(hPos(i));
-  ice.crystals.forEach(c => { const s = smooth(c.userData.y / 5.4 * .5, c.userData.y / 5.4 * .5 + .25, u) * (1 - out); c.scale.setScalar(Math.max(.001, s)); });
-  ice.m.uniforms.uA.value = smooth(0, .8, u) * (1 - out) * .9; ice.m.uniforms.uT.value = t;
-  ice.edgeM.opacity = smooth(0, .8, u) * (1 - out) * .8;
-  ice.shell.scale.set(1, Math.max(.001, smooth(0, .8, u)), 1); ice.shell.position.y = 2.9 * smooth(0, .8, u);
-  ice.fr.scale.setScalar(2.4 * smooth(0, .5, u)); ice.fr.material.opacity = .6 * (1 - out);
-  if (Math.random() < dt * 4 * (1 - out)) glowTwinkles.push({ p: hPos(i).add(new V(rnd() * 1.1, Math.random() * 5.6, rnd() * 1.1)), t0: t });
+  ice.g.visible = true; ice.g.position.copy(hPos(i)); ice.g.rotation.y = ice.rot;
+  ice.m.uniforms.uGrow.value = mix(-.2, 7.6, smooth(0, .9, u)) * (1 - out * .9);
+  ice.m.uniforms.uA.value = (1 - out) * 1.05; ice.m.uniforms.uT.value = t;
+  ice.fr.scale.setScalar(4.5 * smooth(0, .6, u)); ice.fr.material.opacity = .55 * (1 - out);
+  ice.halo.scale.set(6, 9, 1); ice.halo.material.opacity = (.18 + .5 * Math.exp(-u * 2.5)) * (1 - out);
+  if (Math.random() < dt * 7 * (1 - out)) glowTwinkles.push({ p: hPos(i).add(new V(rnd() * 2, Math.random() * 7, rnd() * 1.5)), t0: t });
+  if (u < 1 && Math.random() < .7) emit(hPos(i).add(new V(rnd() * 2.5, .3, rnd() * 2.5)), new V(rnd(), .6 + Math.random(), rnd()).multiplyScalar(1.5), 1.5, [.55, .8, 1], -.6);   // cold mist rising
 }
 const glowTwinkles = [];
+let iceGeo = null, fireGeo = null;
+const b64 = (s, T) => { const r = atob(s), u = new Uint8Array(r.length); for (let i = 0; i < r.length; i++) u[i] = r.charCodeAt(i); return new T(u.buffer); };
+fetch('fx.json').then(r => r.json()).then(d => {
+  const mk = (m, flat) => { let g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(b64(m.v, Float32Array), 3)); g.setIndex(new THREE.BufferAttribute(b64(m.f, Uint32Array), 1)); if (flat) g = g.toNonIndexed(); g.computeVertexNormals(); return g; };
+  iceGeo = mk(d.ice, true); fireGeo = mk(d.fire, true);
+}).catch(() => toast('Spell models did not load. Reload the page.', 4000));
 
 /* ---------- hold person aura ---------- */
 function buildAura() {
@@ -418,7 +421,7 @@ function buildAura() {
         gl_FragColor = vec4(vec3(1., .3, .42) * a, a); }` });
   const shell = new THREE.Mesh(new THREE.CylinderGeometry(.95, 1.05, 6.4, 32, 1, true), m); shell.position.y = 3.2; g.add(shell);
   const bands = [1.3, 2.9, 4.5].map((y, k) => {
-    const b = new THREE.Mesh(new THREE.TorusGeometry(1.05, .025, 6, 64), new THREE.MeshBasicMaterial({ color: 0xff5a7a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+    const b = new THREE.Mesh(new THREE.TorusGeometry(1.05, .055, 6, 64), new THREE.MeshBasicMaterial({ color: 0xff5a7a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
     b.rotation.x = Math.PI / 2; b.position.y = y; b.userData = { y, k }; g.add(b); return b;
   });
   const glow = new THREE.Sprite(glowMat(0xff4a6a)); glow.position.y = 3; glow.scale.set(4, 7.5, 1); g.add(glow);
@@ -432,9 +435,9 @@ function stepAura(h, i, t) {
   if (z.relT && t - z.relT > .9) { h.held = null; a.g.visible = false; return; }
   const k = smooth(0, 1.4, u) * (1 - out);
   a.g.visible = true; a.g.position.copy(hPos(i));
-  a.m.uniforms.uA.value = .75 * k; a.m.uniforms.uT.value = t;
-  a.bands.forEach(b => { const d = b.userData; b.position.y = d.y + Math.sin(t * .9 + d.k * 2) * .12; b.rotation.z = t * (d.k % 2 ? -.4 : .4); b.material.opacity = .45 * k * (.7 + .3 * Math.sin(t * 2 + d.k)); b.scale.setScalar(mix(1.8, 1, smooth(0, 1.2, u))); });
-  a.glow.material.opacity = .22 * k * (.8 + .2 * Math.sin(t * 1.7));
+  a.m.uniforms.uA.value = 1.15 * k; a.m.uniforms.uT.value = t;
+  a.bands.forEach(b => { const d = b.userData; b.position.y = d.y + Math.sin(t * .9 + d.k * 2) * .12; b.rotation.z = t * (d.k % 2 ? -.4 : .4); b.material.opacity = .85 * k * (.7 + .3 * Math.sin(t * 2 + d.k)); b.scale.setScalar(mix(1.8, 1, smooth(0, 1.2, u))); });
+  a.glow.material.opacity = .4 * k * (.8 + .2 * Math.sin(t * 1.7));
 }
 
 /* ---------- shield ---------- */
@@ -458,41 +461,65 @@ const shieldMat = () => new THREE.ShaderMaterial({ transparent: true, depthWrite
       gl_FragColor = vec4(c * a, a);
     }` });
 
+/* ---------- the Lich's casting circle ---------- */
+const runeTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 512; const g = c.getContext('2d');
+  let sd = 11; const rr = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+  g.translate(256, 256); g.strokeStyle = '#fff'; g.lineCap = 'round'; g.shadowColor = '#fff'; g.shadowBlur = 12;
+  g.lineWidth = 6; g.beginPath(); g.arc(0, 0, 236, 0, 6.2832); g.stroke();
+  g.lineWidth = 3; g.beginPath(); g.arc(0, 0, 188, 0, 6.2832); g.stroke(); g.beginPath(); g.arc(0, 0, 96, 0, 6.2832); g.stroke();
+  for (let k = 0; k < 24; k++) { g.save(); g.rotate(k / 24 * 6.2832); g.translate(0, -212); g.lineWidth = 3.5; g.beginPath();
+    for (let j = 0; j < 3; j++) { g.moveTo((rr() - .5) * 22, (rr() - .5) * 24); g.lineTo((rr() - .5) * 22, (rr() - .5) * 24); } g.stroke(); g.restore(); }
+  g.lineWidth = 2.5; g.beginPath(); for (let k = 0; k <= 5; k++) { const a = k * 6.2832 * 2 / 5 - 1.5708; g[k ? 'lineTo' : 'moveTo'](Math.cos(a) * 186, Math.sin(a) * 186); } g.stroke();
+  return new THREE.CanvasTexture(c);
+})();
+const circles = [];
+function runeCircle(pos, color, size, t0, dur, spin = 1) {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: runeTex, color, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+  m.rotation.x = -Math.PI / 2; m.renderOrder = 8; scene.add(m);
+  fx.push({ t0, dur, draw(t) { const u = t - t0, k = smooth(0, .25, u) * (1 - smooth(dur - .35, dur, u)); const p = typeof pos === 'function' ? pos() : pos;
+    m.position.set(p.x, p.y + .08, p.z); m.scale.setScalar(size * (.6 + .4 * smooth(0, .3, u))); m.rotation.z = u * spin * 1.4; m.material.opacity = k; },
+    end() { scene.remove(m); m.geometry.dispose(); m.material.dispose(); } });
+}
+
 /* ---------- spells ---------- */
 const FROST_G = [.2, .5, 1], FROST_C = [.85, .96, 1];
 const FIRE_G = [1, .35, .05], FIRE_C = [1, .88, .55];
 function charge(t0, dur, color) {
+  runeCircle(lPos, color, 9, t0, dur + 1.3);                 // a rune circle blazes up under the Lich
   return { t0, dur, draw(t) { const u = (t - t0) / dur, p = hand();
-    glow(p, 1.5 + 3 * u, .4 + .6 * u, color); glow(p, .8, 1, 0xffffff);
+    glow(p, 3 + 6 * u, .5 + .5 * u, color); glow(p, 1.6, 1, 0xffffff);
+    glow(lPos().add(new V(0, 3, 0)), 9, .25 * u, color);
     spellLight.position.copy(p); spellLight.color.setHex(color); spellLight.intensity = Math.max(spellLight.intensity, 3 * u);
-    if (Math.random() < .6) { const d = randDir(); emit(p.clone().addScaledVector(d, 1.8), d.multiplyScalar(-4), .4, new THREE.Color(color).toArray(), 0); } } };
+    for (let n = 0; n < 3; n++) { const d = randDir(); emit(p.clone().addScaledVector(d, 3), d.multiplyScalar(-7), .4, new THREE.Color(color).toArray(), 0); } } };
 }
 function rayOfFrost(i) {
-  const t0 = T, hit = t0 + .55;
-  fx.push(charge(t0, .35, 0x7ec8ff));
-  fx.push({ t0: t0 + .35, dur: 1.45, draw(t) {
-    const u = t - (t0 + .35), lead = smooth(0, .2, u), k = 1 - smooth(1.05, 1.45, u), a = hand(), b = chest(i);
+  const t0 = T, hit = t0 + .75;
+  fx.push(charge(t0, .55, 0x7ec8ff));
+  fx.push({ t0: t0 + .55, dur: 1.45, draw(t) {
+    const u = t - (t0 + .55), lead = smooth(0, .2, u), k = 1 - smooth(1.05, 1.45, u), a = hand(), b = chest(i);
     const end = a.clone().lerp(b, lead), n = 40;
-    beamRibbon(straight(a, end, n, .6, t, 1), .45, FROST_G, FROST_C, k, n + 1);
-    beamRibbon(helix(a, end, 60, .35, 6, t * 9), .12, FROST_G, FROST_C, k * .8, 61);
-    beamRibbon(helix(a, end, 60, .35, 6, t * 9 + 3.14), .12, FROST_G, FROST_C, k * .8, 61);
-    glow(a, 2.4, k, 0x9fd8ff); glow(end, 3 + Math.random(), k, 0xcfeeff);
+    beamRibbon(straight(a, end, n, .6, t, 1), 1.05, FROST_G, FROST_C, k, n + 1);
+    beamRibbon(helix(a, end, 70, .75, 7, t * 9), .24, FROST_G, FROST_C, k * .85, 71);
+    beamRibbon(helix(a, end, 70, .75, 7, t * 9 + 3.14), .24, FROST_G, FROST_C, k * .85, 71);
+    glow(a, 4.5, k, 0x9fd8ff); glow(end, 6 + 2 * Math.random(), k, 0xcfeeff);
+    for (let q = 0; q < 2; q++) { const p = a.clone().lerp(end, Math.random()); emit(p, randDir().multiplyScalar(2.5), .7, [.8, .95, 1], 1); }
     if (Math.random() < .8 * k) { const p = a.clone().lerp(end, Math.random()); emit(p, randDir().multiplyScalar(1.5), .8, [.6, .85, 1], 2); }
     spellLight.position.copy(end); spellLight.color.setHex(0x8ccfff); spellLight.intensity = Math.max(spellLight.intensity, 4 * k);
   } });
   fx.push({ t0: hit, dur: .01, draw() {
     const h = heroes[i]; h.held && (h.held.relT = h.held.relT || T);
-    if (!h.ice) h.ice = buildIce();
     h.frozen = { t0: T };
-    const p = chest(i); for (let n = 0; n < 120; n++) emit(p, randDir().multiplyScalar(4 + Math.random() * 6), .9 + Math.random() * .6, [.7, .9, 1], 14);
-    fx.push({ t0: T, dur: .5, draw(t) { const u = (t - T0) / .5; glow(p, 6 + 6 * u, 1 - u, 0xdff4ff); } });
+    const p = chest(i); for (let n = 0; n < 320; n++) emit(p, randDir().multiplyScalar(5 + Math.random() * 10), .9 + Math.random() * .8, [.7, .9, 1], 14);
+    fx.push({ t0: T, dur: .6, draw(t) { const u = (t - T0) / .6; glow(p, 10 + 14 * u, 1 - u, 0xdff4ff); } });
+    runeCircle(() => hPos(i), 0x8fd4ff, 7, T, 1.6, -1);
     const T0 = T;
   } });
   toast(`Ray of Frost → ${st.names[i]}`);
 }
 function holdPerson(i) {
   const t0 = T, travel = 1.3;
-  fx.push(charge(t0, .5, 0xff5a7a));
+  fx.push(charge(t0, .6, 0xff5a7a));
   const seeds = Array.from({ length: 40 }, () => [Math.random(), Math.random() * 6.28, .4 + Math.random() * .6]);
   fx.push({ t0: t0 + .4, dur: travel + .8, draw(t) {
     const u = t - (t0 + .4), a = hand(), b = chest(i), d = new V().subVectors(b, a);
@@ -503,71 +530,149 @@ function holdPerson(i) {
       let pos = a.clone().addScaledVector(d, p).addScaledVector(up, arc + Math.sin(p * 9 + ph) * .35).addScaledVector(sd, Math.cos(p * 7 + ph) * .35);
       if (p >= 1) { const w = (u - travel) * 3 + ph; pos = b.clone().add(new V(Math.cos(w) * 1.1, Math.sin(ph * 3 + u) * 2, Math.sin(w) * 1.1)); }
       const k = (1 - smooth(travel + .2, travel + .8, u)) * .75;
-      glow(pos, .55, k, 0xff6a8a);
+      glow(pos, 1.1, k, 0xff6a8a);
     });
   } });
-  fx.push({ t0: t0 + .4 + travel * .85, dur: .01, draw() { const h = heroes[i]; if (!h.aura) h.aura = buildAura(); h.held = { t0: T }; } });
+  fx.push({ t0: t0 + .4 + travel * .85, dur: .01, draw() { const h = heroes[i]; if (!h.aura) h.aura = buildAura(); h.held = { t0: T }; const held = h.held; runeHeld(i, held); } });
   toast(`Hold Person → ${st.names[i]}`);
+}
+const fireMat = () => new THREE.ShaderMaterial({ transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  uniforms: { uA: { value: 1 }, uT: { value: 0 } },
+  vertexShader: `varying float vZ; varying vec3 vN; varying vec3 vV; void main(){ vZ = position.z; vec4 mv = modelViewMatrix * vec4(position, 1.); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
+  fragmentShader: `uniform float uA; uniform float uT; varying float vZ; varying vec3 vN; varying vec3 vV;
+    void main(){ float h = clamp((vZ + 3.) / 6., 0., 1.);                 // 0 tail -> 1 head
+      vec3 c = mix(vec3(.9, .12, .02), mix(vec3(1., .55, .1), vec3(1., .95, .75), smoothstep(.65, 1., h)), smoothstep(.1, .7, h));
+      float fl = .75 + .25 * sin(vZ * 9. - uT * 40.);
+      float a = uA * (.35 + .65 * pow(1. - abs(dot(vN, vV)), .8)) * mix(.25, 1., h) * fl;
+      gl_FragColor = vec4(c * a * 1.4, a); }` });
+function shard(from, to, t0, dur, scale, onHit) {     // the fire-bolt sculpt flying along a path, with a trail
+  if (!fireGeo) { fx.push({ t0: t0 + dur, dur: .01, draw() { onHit && onHit(); } }); return; }
+  const m = new THREE.Mesh(fireGeo, fireMat()); m.renderOrder = 14; m.visible = false; scene.add(m);
+  const trail = [];
+  fx.push({ t0, dur: dur + .02, draw(t) {
+    const u = clamp((t - t0) / dur, 0, 1), a = typeof from === 'function' ? from() : from, b = typeof to === 'function' ? to() : to;
+    const p = a.clone().lerp(b, u * u * (3 - 2 * u) * .3 + u * .7), d = new V().subVectors(b, a).normalize();
+    m.visible = u < 1; m.position.copy(p); m.quaternion.setFromUnitVectors(new V(0, 0, 1), d);
+    m.scale.setScalar(scale * (1 + .08 * Math.sin(t * 50))); m.rotation.z += 0; m.material.uniforms.uT.value = t;
+    trail.unshift(p.clone()); if (trail.length > 14) trail.pop();
+    if (trail.length > 2) beamRibbon(trail, 1.1 * scale, FIRE_G, FIRE_C, .9);
+    glow(p, 3 * scale, 1, 0xffc070); glow(p, 6 * scale, .4, 0xff6a20);
+    for (let n = 0; n < 5; n++) emit(p.clone().addScaledVector(d, -1.5 * scale), randDir().multiplyScalar(3).addScaledVector(d, -4), .5 + Math.random() * .4, [1, .5 + Math.random() * .3, .1], -2);
+    spellLight.position.copy(p); spellLight.color.setHex(0xff8a30); spellLight.intensity = Math.max(spellLight.intensity, 3);
+  }, end() { scene.remove(m); m.material.dispose(); onHit && onHit(); } });
+}
+function explode(p, scale, toward) {      // big fiery impact
+  const back = toward ? new V().subVectors(toward, p).normalize() : null;
+  for (let n = 0; n < 480 * scale; n++) { const d = randDir(); if (back) d.addScaledVector(back, .5).normalize(); emit(p, d.multiplyScalar(6 + Math.random() * 16), .7 + Math.random() * 1.2, Math.random() < .5 ? [1, .6, .15] : [1, .85, .4], 20); }
+  const T0 = T;
+  fx.push({ t0: T0, dur: 1.8, draw(t) { const u = t - T0;
+    glow(p, (5 + 11 * smooth(0, .3, u)) * scale, (1 - smooth(0, .5, u)), 0xfff0c0);
+    glow(p, (7 + 7 * smooth(0, .6, u)) * scale, (1 - smooth(.1, 1.2, u)) * .8, 0xff7a20);
+    glow(p, 11 * scale, (1 - smooth(.3, 1.8, u)) * .35, 0xc02a08);
+    spellLight.position.copy(p); spellLight.color.setHex(0xff7a30); spellLight.intensity = Math.max(spellLight.intensity, 4 * (1 - smooth(0, 1, u)));
+  } });
+  const floor = p.clone(); floor.y = heightAt(p.x, p.z, p.y - 3);
+  runeScorch(floor, scale);
+}
+const scorchTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
+  const gr = g.createRadialGradient(64, 64, 10, 64, 64, 64); gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(.55, 'rgba(255,255,255,.9)'); gr.addColorStop(.7, 'rgba(255,255,255,.35)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 128); return new THREE.CanvasTexture(c); })();
+function runeScorch(p, scale) {          // a ring of fire racing out across the floor
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: scorchTex, color: 0xff7a20, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+  m.rotation.x = -Math.PI / 2; m.position.copy(p).add(new V(0, .1, 0)); scene.add(m); const T0 = T;
+  fx.push({ t0: T0, dur: 1, draw(t) { const u = (t - T0); m.scale.setScalar((2 + 14 * smooth(0, .8, u)) * scale); m.material.opacity = 1 - smooth(.2, 1, u); }, end() { scene.remove(m); m.material.dispose(); } });
 }
 function fireBeam(a, b, t, k) {
   const n = 34, pts = jag3(a, b, 5, .025);
   for (let j = 1; j < pts.length - 1; j++) pts[j].add(new V(rnd(), rnd(), rnd()).multiplyScalar(.08));
-  beamRibbon(pts, .75, FIRE_G, FIRE_C, k);
-  beamRibbon(jag3(a, b, 4, .05), .25, [1, .55, .1], FIRE_C, k * .7);
+  beamRibbon(pts, 1.4, FIRE_G, FIRE_C, k);
+  beamRibbon(jag3(a, b, 4, .05), .5, [1, .55, .1], FIRE_C, k * .7);
   for (let j = 0; j < 3; j++) if (Math.random() < .9 * k) { const p = a.clone().lerp(b, Math.random()); emit(p, randDir().multiplyScalar(2).add(new V(0, 2.5, 0)), .5 + Math.random() * .4, [1, .55, .15], -2); }
 }
 function scorchingRay(i) {
-  const t0 = T, travel = .3;
-  fx.push(charge(t0, .3, 0xff7a20));
-  fx.push({ t0: t0 + .3, dur: travel + .55, draw(t) {
-    const u = t - (t0 + .3), lead = smooth(0, travel, u), k = 1 - smooth(travel + .25, travel + .55, u), a = hand(), b = chest(i);
-    const head = a.clone().lerp(b, lead), tail = a.clone().lerp(b, Math.max(0, lead - .55 + .55 * smooth(travel, travel + .2, u) * 0));
-    fireBeam(tail, head, t, k); glow(head, 2.6, k, 0xffb060); glow(a, 2.2, k * .9, 0xff8a30);
-    spellLight.position.copy(head); spellLight.color.setHex(0xff8a30); spellLight.intensity = Math.max(spellLight.intensity, 5 * k);
-  } });
-  fx.push({ t0: t0 + .3 + travel, dur: 1.6, draw(t) {
-    const u = t - (t0 + .3 + travel), p = chest(i);
-    if (!this.boom) { this.boom = 1; const back = new V().subVectors(hand(), p).normalize();
-      for (let n = 0; n < 260; n++) { const d = randDir().addScaledVector(back, .6).normalize(); emit(p, d.multiplyScalar(5 + Math.random() * 12), .6 + Math.random() * 1.1, Math.random() < .5 ? [1, .6, .15] : [1, .85, .4], 20); } }
-    glow(p, 5 + 10 * smooth(0, .25, u), (1 - smooth(0, .45, u)), 0xffd08a);
-    glow(p, 4, (1 - smooth(.2, 1.6, u)) * .7, 0xff6a20);
-    for (let n = 0; n < 3; n++) if (Math.random() < (1 - u / 1.6)) emit(hPos(i).add(new V(rnd() * .7, Math.random() * 5, rnd() * .7)), new V(rnd(), 2 + Math.random() * 2, rnd()), .5, [1, .45, .1], -3);
+  const t0 = T;
+  fx.push(charge(t0, .55, 0xff7a20));
+  fx.push({ t0: t0 + .55, dur: .01, draw() {
+    shard(hand, () => chest(i), T, .5, 1, () => {
+      const p = chest(i); explode(p, 1, hand());
+      const T0 = T;
+      fx.push({ t0: T0, dur: 2.4, draw(t) { const u = t - T0;            // the hero is left wreathed in flame for a moment
+        for (let n = 0; n < 4; n++) if (Math.random() < 1 - u / 2.4) emit(hPos(i).add(new V(rnd() * .9, Math.random() * 5, rnd() * .9)), new V(rnd() * .6, 2.5 + Math.random() * 3, rnd() * .6), .6, [1, .45 + Math.random() * .3, .08], -3);
+        glow(hPos(i).add(new V(0, 3, 0)), 6, (1 - u / 2.4) * .5 * (.8 + .2 * Math.random()), 0xff6a20); } });
+    });
   } });
   toast(`Scorching Ray → ${st.names[i]}`);
 }
-function shieldedRay(i) {
-  const t0 = T, travel = .3, hold = 1.9, R = 2.5;
-  const sg = new THREE.SphereGeometry(R, 48, 24, 0, Math.PI * 2, 0, 1.2); sg.rotateX(Math.PI / 2);   // cap now centred on +z
+let lichBurnT = -99;
+function shieldedRay(i, reflect = true) {
+  const t0 = T, ch = .55, travel = .3, hold = 2.1, R = 3.3;
+  const sg = new THREE.SphereGeometry(R, 56, 28, 0, Math.PI * 2, 0, 1.25); sg.rotateX(Math.PI / 2);   // cap centred on +z
   const sm = shieldMat(), shield = new THREE.Mesh(sg, sm);
   shield.renderOrder = 13; scene.add(shield);
-  fx.push(charge(t0, .3, 0xff7a20));
-  fx.push({ t0, dur: .3 + travel + hold + .9, draw(t) {
+  fx.push(charge(t0, ch, 0xff7a20));
+  const endT = ch + travel + hold;
+  fx.push({ t0, dur: endT + (reflect ? .25 : .9), draw(t) {
     const u = t - t0, c = chest(i), dir = new V().subVectors(hand(), c).normalize();
-    shield.position.copy(c); shield.quaternion.setFromUnitVectors(new V(0, 0, 1), dir);   // dome bulges toward the Lich
-    const hitting = u > .3 + travel && u < .3 + travel + hold;
-    sm.uniforms.uA.value = smooth(.05, .3, u) * (1 - smooth(.3 + travel + hold + .2, .3 + travel + hold + .9, u)) * (hitting ? .9 + .3 * Math.random() : .8);
-    sm.uniforms.uT.value = t; sm.uniforms.uHit.value = hitting ? 1 : mix(sm.uniforms.uHit.value, 0, .1);
-    const imp = c.clone().addScaledVector(dir, R);
-    if (u > .3) {
-      const bu = u - .3, lead = smooth(0, travel, bu), k = 1 - smooth(travel + hold, travel + hold + .25, bu), a = hand();
+    shield.position.copy(c); shield.quaternion.setFromUnitVectors(new V(0, 0, 1), dir);
+    const hitting = u > ch + travel && u < endT, strain = smooth(ch + travel, endT, u);
+    const pulse = reflect ? 1 + .25 * strain * Math.sin(u * (20 + 40 * strain)) : 1;
+    shield.scale.setScalar(pulse);
+    sm.uniforms.uA.value = smooth(.05, .3, u) * (reflect ? 1 + .8 * strain : 1 - smooth(endT + .2, endT + .9, u)) * (hitting ? .9 + .3 * Math.random() : .8);
+    sm.uniforms.uT.value = t; sm.uniforms.uHit.value = hitting ? 1 + strain : mix(sm.uniforms.uHit.value, 0, .1);
+    const imp = c.clone().addScaledVector(dir, R * pulse);
+    glow(c, 7 * pulse, .2 + .25 * strain, 0x8fdcff);
+    if (u > ch) {
+      const bu = u - ch, lead = smooth(0, travel, bu), k = 1 - smooth(travel + hold, travel + hold + .2, bu), a = hand();
       const head = a.clone().lerp(imp, lead);
-      fireBeam(a, head, t, k); glow(a, 2.2, k * .9, 0xff8a30);
+      fireBeam(a, head, t, k); glow(a, 4, k * .9, 0xff8a30);
       if (hitting) {
-        glow(imp, 3.5 + Math.random() * 1.5, 1, 0xffe0a0); glow(imp, 7, .5, 0xff9a40);
+        glow(imp, 3.5 + Math.random() * 2, 1, 0xffe0a0); glow(imp, 7, .45, 0xff9a40);
         const tan1 = new V().crossVectors(dir, new V(0, 1, 0)).normalize(), tan2 = new V().crossVectors(dir, tan1);
-        for (let n = 0; n < 9; n++) { const ang = Math.random() * 6.28, sp = 6 + Math.random() * 9;
-          const v = tan1.clone().multiplyScalar(Math.cos(ang)).addScaledVector(tan2, Math.sin(ang)).multiplyScalar(sp).addScaledVector(dir, 2 + Math.random() * 4);
-          emit(imp, v, .4 + Math.random() * .6, Math.random() < .5 ? [1, .65, .2] : [.6, .9, 1], 16); }
-        spellLight.position.copy(imp); spellLight.color.setHex(0xffa040); spellLight.intensity = Math.max(spellLight.intensity, 6);
+        for (let n = 0; n < 16; n++) { const ang = Math.random() * 6.28, sp = 8 + Math.random() * 12;
+          const v = tan1.clone().multiplyScalar(Math.cos(ang)).addScaledVector(tan2, Math.sin(ang)).multiplyScalar(sp).addScaledVector(dir, 2 + Math.random() * 5);
+          emit(imp, v, .5 + Math.random() * .7, Math.random() < .5 ? [1, .65, .2] : [.6, .9, 1], 16); }
+        spellLight.position.copy(imp); spellLight.color.setHex(0xffa040); spellLight.intensity = Math.max(spellLight.intensity, 3);
       }
     }
   }, end() { scene.remove(shield); sm.dispose(); shield.geometry.dispose(); } });
-  toast(`Scorching Ray → ${st.names[i]}, blocked by a shield`);
+  if (reflect) fx.push({ t0: t0 + endT + .2, dur: .01, draw() {
+    // the shield bursts: shards of light everywhere, and the fire it soaked up is hurled back up at the Lich
+    const c = chest(i);
+    for (let n = 0; n < 500; n++) { const d = randDir(); emit(c.clone().addScaledVector(d, R * .9), d.multiplyScalar(8 + Math.random() * 14), .8 + Math.random(), Math.random() < .55 ? [.55, .9, 1] : [1, .85, .4], 12); }
+    const T0 = T; fx.push({ t0: T0, dur: .8, draw(t) { const u = (t - T0) / .8; glow(c, 6 + 16 * u, 1 - u, 0xe8f8ff); glow(c, 10, (1 - u) * .5, 0xffc070); } });
+    shard(() => chest(i), () => lPos().add(new V(0, 3.4, 0)), T + .12, .55, 1.6, () => burnLich());
+  } });
+  toast(reflect ? `Scorching Ray → ${st.names[i]}: the shield throws it back at the Lich` : `Scorching Ray → ${st.names[i]}, blocked by a shield`);
+}
+function burnLich() {
+  const p = lPos(); lichBurnT = T; explode(p.clone().add(new V(0, 3.4, 0)), 1.4);
+  const T0 = T, dur = 5.5;
+  fx.push({ t0: T0, dur, draw(t) {
+    const u = t - T0, base = lPos(), k = smooth(0, .3, u) * (1 - smooth(3.4, 4.6, u));
+    // a roaring column of flame swallows the Lich
+    for (let n = 0; n < 14 * k + 1; n++) { const r = 1.3 * Math.random(), a = Math.random() * 6.28;
+      emit(base.clone().add(new V(Math.cos(a) * r, Math.random() * 1.5, Math.sin(a) * r)), new V(rnd() * 1.2, 5 + Math.random() * 7, rnd() * 1.2), .6 + Math.random() * .7, [1, .35 + Math.random() * .45, .06], -4); }
+    for (let y = 0; y < 4; y++) glow(base.clone().add(new V(rnd() * .3, 1 + y * 1.8, 0)), 3.2 + y * .6, k * (.6 + .4 * Math.random()), y % 2 ? 0xff7a20 : 0xffc060);
+    glow(base.clone().add(new V(0, 3.5, 0)), 10, k * .35, 0xff5a10);
+    spellLight.position.copy(base).add(new V(0, 4, 2)); spellLight.color.setHex(0xff7a30); spellLight.intensity = Math.max(spellLight.intensity, 3.5 * k);
+    // final flare, then ash drifting down
+    if (u > 4.2 && !this.flare) { this.flare = 1; const c = base.clone().add(new V(0, 3, 0)); fx.push({ t0: T, dur: .7, draw(tt) { const q = (tt - this.ft) / .7; glow(c, 5 + 12 * q, 1 - q, 0xffe8c0); }, ft: T });
+      for (let n = 0; n < 220; n++) emit(c.clone().add(new V(rnd() * 1.2, rnd() * 3, rnd() * 1.2)), new V(rnd() * 1.5, -.5 + Math.random() * 1.5, rnd() * 1.5), 2.5 + Math.random() * 1.5, Math.random() < .6 ? [.45, .42, .4] : [1, .45, .1], 1.2); }
+  } });
+  toast('The Lich is burned by his own fire', 3000);
+}
+function runeHeld(i, held) {        // the binding circle under a held hero, fading out when they're released
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: runeTex, color: 0xff5a7a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+  m.rotation.x = -Math.PI / 2; scene.add(m);
+  fx.push({ t0: T, dur: 1e6, draw(t) { const u = t - held.t0, out = held.relT ? smooth(0, .8, t - held.relT) : 0;
+    if (heroes[i].held !== held || out >= 1) { this.dur = 0; m.visible = false; return; }
+    const p = hPos(i); m.position.set(p.x, p.y + .08, p.z); m.scale.setScalar(4.4 * (.6 + .4 * smooth(0, .6, u))); m.rotation.z = u * .35; m.material.opacity = .8 * smooth(0, .6, u) * (1 - out); },
+    end() { scene.remove(m); m.material.dispose(); } });
 }
 const release = i => { const h = heroes[i]; if (h.frozen && !h.frozen.thawT) { h.frozen.thawT = T; const p = chest(i); for (let n = 0; n < 80; n++) emit(p.clone().add(new V(rnd(), rnd() * 2, rnd())), randDir().multiplyScalar(3), 1, [.6, .85, 1], 14); } if (h.held && !h.held.relT) h.held.relT = T; };
 const cue = {
-  frost() { rayOfFrost(st.tgt); }, hold() { holdPerson(st.tgt); }, scorch() { scorchingRay(st.tgt); }, block() { shieldedRay(st.tgt); },
-  free() { release(st.tgt); toast(`${st.names[st.tgt]} released`); }, freeall() { heroes.forEach((h, i) => release(i)); toast('Everyone released'); }
+  frost() { rayOfFrost(st.tgt); }, hold() { holdPerson(st.tgt); }, scorch() { scorchingRay(st.tgt); }, block() { shieldedRay(st.tgt, true); }, blockonly() { shieldedRay(st.tgt, false); },
+  free() { release(st.tgt); toast(`${st.names[st.tgt]} released`); }, freeall() { heroes.forEach((h, i) => release(i)); lichBurnT = -99; toast('Everyone released, Lich restored'); }
 };
 
 /* ---------- picking ---------- */
@@ -586,11 +691,11 @@ function resize() { renderer.setSize(innerWidth, innerHeight, false); applyCam()
 let last = performance.now();
 function frame(now) {
   const dt = Math.min(.05, (now - last) / 1000); last = now; T += dt;
-  lichFig.position.copy(lPos());
+  lichFig.position.copy(lPos()); lichFig.visible = !(lichBurnT > 0 && T - lichBurnT > 4.3);
   heroes.forEach((h, i) => { h.g.position.copy(hPos(i)); h.ring.visible = i === st.tgt; h.ring.material.color.set(HCOL[i]); h.g.scale.setScalar(1); });
   heroes.forEach((h, i) => { h.g.lookAt(lPos().setY(h.g.position.y)); });
   rN = 0; sN = 0; spellLight.intensity *= .6;
-  fx = fx.filter(e => { if (T < e.t0) return true; if (T - e.t0 > e.dur && e.ran) { e.end && e.end(); return false; } e.draw(T); e.ran = 1; return true; });
+  { const cur = fx; fx = []; const keep = cur.filter(e => { if (T < e.t0) return true; if ((T - e.t0 > e.dur || e.dur === 0) && e.ran) { e.end && e.end(); return false; } e.draw(T); e.ran = 1; return true; }); fx = keep.concat(fx); }   // effects may spawn new effects mid-loop
   heroes.forEach((h, i) => { stepIce(h, i, T, dt); stepAura(h, i, T); });
   for (let j = glowTwinkles.length - 1; j >= 0; j--) { const g = glowTwinkles[j], u = (T - g.t0) / .5; if (u > 1) { glowTwinkles.splice(j, 1); continue; } glow(g.p, .9, Math.sin(Math.PI * u), 0xeaf8ff); }
   for (let i = sN; i < sprites.length; i++) sprites[i].visible = false;
@@ -603,7 +708,7 @@ function frame(now) {
 }
 
 /* ---------- controls ---------- */
-const CUES = [['frost', 'Ray of Frost', 'F', 'frost'], ['hold', 'Hold Person', 'P', 'hold'], ['scorch', 'Scorching Ray', 'S', 'fire'], ['block', 'Shielded Ray', 'B', 'shield']];
+const CUES = [['frost', 'Ray of Frost', 'F', 'frost'], ['hold', 'Hold Person', 'P', 'hold'], ['scorch', 'Scorching Ray', 'S', 'fire'], ['block', 'Shield + reflect', 'B', 'shield'], ['blockonly', 'Shield only', 'N', 'shield']];
 $('#cues').innerHTML = CUES.map(([id, l, k, c]) => `<button class="${c}" data-cue="${id}">${l} <kbd>${k}</kbd></button>`).join('');
 $('#cues').addEventListener('click', e => { const b = e.target.closest('button'); if (b) cue[b.dataset.cue](); });
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -680,7 +785,7 @@ addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return;
   const k = e.key.toLowerCase();
   if (k >= '1' && k <= '5') setTgt(+k - 1);
-  else if (k === 'f') cue.frost(); else if (k === 'p') cue.hold(); else if (k === 's') cue.scorch(); else if (k === 'b') cue.block();
+  else if (k === 'f') cue.frost(); else if (k === 'p') cue.hold(); else if (k === 's') cue.scorch(); else if (k === 'b') cue.block(); else if (k === 'n') cue.blockonly();
   else if (k === 'u') cue.free(); else if (k === '0') cue.freeall();
   else if (k === 'g') setSet(!st.set); else if (k === 'c') toggleMap();
   else if (k === 'm') setMirror(!st.mirror); else if (k === 'z') fullscreen(); else if (k === 'h') toggleUI();
@@ -690,7 +795,7 @@ addEventListener('resize', resize); resize();
 setMirror(st.mirror); setSet(!!st.set); setMore(!!st.more); renderTargets();
 $('#load').remove();
 requestAnimationFrame(frame);
-window.__t = { cue, st, heroes, setTgt, get T() { return T; } };
+window.__t = { cue, st, heroes, setTgt, get T() { return T; }, get fx() { return fx; } };
 }
 }
 </script>
